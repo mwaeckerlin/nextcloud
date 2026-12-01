@@ -87,6 +87,44 @@ def inspect_owned():
     return facts
 
 
+OWNER_LABEL = 'nextcloud.e2e-owner'
+
+
+def checkout_owner():
+    """The owner of every resource this checkout creates: 8 hex digits of the hash of its path."""
+    return hashlib.sha256(str(ROOT).encode()).hexdigest()[:8]
+
+
+def verify_stack():
+    """Before a stack is removed: its containers, volumes and networks were listed, and every one of them
+    carries the exact owner label of this checkout. A resource without the label or with another value, and
+    a listing that fails, keep the stack. Volumes and networks are found by the Compose project label and by
+    the name prefix `<project>_`; the name filter matches inside a name, so only names that start with the
+    prefix count."""
+    wanted = checkout_owner()
+    project = os.environ['COMPOSE_PROJECT_NAME']
+    listings = [('container', ['ps', '--all', '--filter', 'label=com.docker.compose.project=' + project,
+                               '--format', '{{.ID}} {{.Label "' + OWNER_LABEL + '"}}'], None)]
+    for kind in ('volume', 'network'):
+        for selection in ('label=com.docker.compose.project=' + project, 'name=' + project + '_'):
+            listings.append((kind, [kind, 'ls', '--filter', selection,
+                                    '--format', '{{.Name}} {{.Label "' + OWNER_LABEL + '"}}'],
+                             project + '_' if selection.startswith('name=') else None))
+    for kind, command, prefix in listings:
+        try:
+            listing = docker(*command)
+        except (RuntimeError, subprocess.SubprocessError) as error:
+            raise ValueError('The ' + kind + 's of the stack ' + project + ' could not be listed, so the stack stays: '
+                             + str(error)) from error
+        for line in listing.splitlines():
+            name, _, label = line.strip().partition(' ')
+            if not name or (prefix and not name.startswith(prefix)):
+                continue
+            if label.strip() != wanted:
+                raise ValueError('The stack ' + project + ' holds the ' + kind + ' ' + name
+                                 + ' of another owner or without an owner label and stays')
+
+
 def prepare(path):
     path = path.resolve()
     if not path.is_relative_to(ROOT / '.test-results'):
@@ -94,8 +132,8 @@ def prepare(path):
     configuration = json.loads(docker('compose', 'config', '--no-env-resolution', '--format', 'json'))
     caller = owner()
     project = os.environ['COMPOSE_PROJECT_NAME']
-    labels = {'services': {name: {'labels': {'claude.machine-run': caller}}
-                           for name in configuration['services']}}
+    attribution = {'claude.machine-run': caller, OWNER_LABEL: checkout_owner()}
+    labels = {'services': {name: {'labels': dict(attribution)} for name in configuration['services']}}
     for collection, kind in (('networks', 'network'), ('volumes', 'volume')):
         labels[collection] = {}
         for name, definition in configuration.get(collection, {}).items():
@@ -109,10 +147,11 @@ def prepare(path):
                     raise ValueError('A declared external fixture resource does not exist')
             else:
                 actual = json.loads(observed.stdout) or {}
-                if actual.get('claude.machine-run') != caller or actual.get('com.docker.compose.project') != project:
+                if (actual.get('claude.machine-run') != caller or actual.get('com.docker.compose.project') != project
+                        or actual.get(OWNER_LABEL) != checkout_owner()):
                     raise ValueError('An existing fixture resource belongs to another caller')
             if not definition.get('external'):
-                labels[collection][name] = {'labels': {'claude.machine-run': caller}}
+                labels[collection][name] = {'labels': dict(attribution)}
     path.write_text(json.dumps(labels))
     path.chmod(0o600)
 
@@ -137,11 +176,13 @@ def record_creator():
         raise ValueError('The effective Compose model identifies another project')
     configuration['name'] = project
     for definition in configuration.get('services', {}).values():
-        if (definition.get('labels') or {}).get('claude.machine-run') != caller:
+        if ((definition.get('labels') or {}).get('claude.machine-run') != caller
+                or (definition.get('labels') or {}).get(OWNER_LABEL) != checkout_owner()):
             raise ValueError('The effective service configuration lost its caller label')
     for collection in ('networks', 'volumes'):
         for definition in configuration.get(collection, {}).values():
-            if not definition.get('external') and (definition.get('labels') or {}).get('claude.machine-run') != caller:
+            if not definition.get('external') and ((definition.get('labels') or {}).get('claude.machine-run') != caller
+                                                  or (definition.get('labels') or {}).get(OWNER_LABEL) != checkout_owner()):
                 raise ValueError('The effective resource configuration lost its caller label')
             if not isinstance(definition.get('name'), str) or '${' in definition['name']:
                 raise ValueError('The effective resource configuration contains an unresolved name')
@@ -320,7 +361,8 @@ def refresh():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['prepare', 'wait', 'verify', 'ready', 'refresh', 'publish-state', 'record-creator'])
+    parser.add_argument('action', choices=['prepare', 'wait', 'verify', 'verify-stack', 'ready', 'refresh',
+                                           'publish-state', 'record-creator'])
     parser.add_argument('path', nargs='?', type=Path)
     options = parser.parse_args()
     if options.action == 'prepare':
@@ -329,6 +371,8 @@ def main():
         wait_for_queue()
     elif options.action == 'verify':
         inspect_owned()
+    elif options.action == 'verify-stack':
+        verify_stack()
     elif options.action == 'refresh':
         refresh()
     elif options.action == 'record-creator':

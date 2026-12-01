@@ -144,7 +144,8 @@ if args[0] in ('network', 'volume') and args[1] == 'inspect':
 if args[0] == 'compose' and 'config' in args:
     project = args[args.index('--project-name') + 1] if '--project-name' in args else os.environ['COMPOSE_PROJECT_NAME']
     overlay = Path(os.environ.get('NEXTCLOUD_E2E_FIXTURE', str(root))) / 'owner.json'
-    labels = {'claude.machine-run': os.environ['NEXTCLOUD_TEST_OWNER']} if overlay.is_file() else {}
+    labels = ({'claude.machine-run': os.environ['NEXTCLOUD_TEST_OWNER'],
+               'nextcloud.e2e-owner': hashlib.sha256(str(root).encode()).hexdigest()[:8]} if overlay.is_file() else {})
     print(json.dumps({'name': project, 'services': {'office-browser': {'image': 'fixture:browser', 'labels': labels},
         'php': {'image': 'fixture:php', 'labels': labels, 'volumes': [{'type': 'volume', 'source': 'data', 'target': '/data'}]}},
         'volumes': {'data': {'name': project + '-resolved-data', 'labels': labels}},
@@ -168,6 +169,10 @@ if args[0] == 'compose' and 'create' in args:
     (root / 'creator-observation.json').write_text(json.dumps(creator))
     print('synthetic create failure after creator publication', file=sys.stderr)
     sys.exit(23)
+if args[0] == 'ps' or (args[0] in ('volume', 'network') and args[1] == 'ls'):
+    sys.exit(0)  # the stack of this run has no resource yet
+if args[0] == 'compose' and 'down' in args:
+    sys.exit(0)
 print('Unexpected cold-setup Docker operation: ' + repr(args), file=sys.stderr)
 sys.exit(9)
 '''
@@ -375,7 +380,8 @@ class E2EState(unittest.TestCase):
             root = Path(folder)
             (root / 'tests/e2e').mkdir(parents=True)
             (root / 'bin').mkdir()
-            for source in ('tests/e2e/run-compose-e2e.sh', 'tests/owned_compose.py'):
+            for source in ('tests/e2e/run-compose-e2e.sh', 'tests/owned_compose.py', 'tests/image_docker.py',
+                           'tests/regression_cycle.py'):
                 shutil.copy2(ROOT / source, root / source)
             shutil.copy2(TEST_ROOT / '.env.sample', root / '.env.sample')
             (root / 'docker-compose.yml').write_text('services: {}\n')

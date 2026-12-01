@@ -1066,7 +1066,7 @@ class AppAPIBinding(unittest.TestCase):
             root = Path(folder)
             tests = root / 'tests'
             tests.mkdir()
-            for name in ('regression.py', 'regression_cycle.py'):
+            for name in ('regression.py', 'regression_cycle.py', 'checkout_images.py'):
                 shutil.copy2(ROOT / 'tests' / name, tests / name)
             (tests / 'cached_helper.py').write_text('VALUE = "before"\n')
             entry = tests / 'direct-entry.py'

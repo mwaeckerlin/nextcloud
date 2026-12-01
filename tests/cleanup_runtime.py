@@ -290,7 +290,7 @@ def cleanup(options):
         raise ValueError('The runtime cleanup requires a JSON result journal')
     if options.product_root:
         selected = options.product_root.resolve()
-        if not any(selected.is_relative_to(base) for base in (ROOT.resolve(), Path('/tmp/claude-1000'))):
+        if not any(selected.is_relative_to(base) for base in (ROOT.resolve(), Path('/tmp') / ('claude-' + str(os.getuid())))):
             raise ValueError('The runtime product source must remain inside the project or scratchpad')
         options.product_root = selected
     queue_owner = os.environ.get('PACTA_LOCK_HOLDER_MACHINE', '')

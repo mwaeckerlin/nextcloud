@@ -69,7 +69,7 @@ def inside_root(path, base=ROOT):
 
 def workflow_source(path):
     resolved = Path(path).resolve()
-    base = next((base for base in (ROOT, Path('/tmp/claude-1000')) if resolved.is_relative_to(base)), None)
+    base = next((base for base in (ROOT, checkout_images.SCRATCHPAD) if resolved.is_relative_to(base)), None)
     if base is None:
         raise ValueError('The workflow fixture must remain in the project or session scratchpad')
     return inside_root(resolved, base)
@@ -114,6 +114,11 @@ class ProjectFinder(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, ProjectFinder())
 from regression_cycle import Case, Cycle, exclusive, write_atomic
+import checkout_images
+
+# the browser and media images of this checkout, for every script the runner starts
+for _name, _value in checkout_images.ENVIRONMENT.items():
+    os.environ.setdefault(_name, _value)
 
 
 def load(path):
@@ -356,7 +361,8 @@ def runtime_identity(names, options):
                                    'mwaeckerlin/nextcloud:nginx', 'mwaeckerlin/nextcloud:notify-push',
                                    'mwaeckerlin/nextcloud:janus', 'mwaeckerlin/nextcloud:coturn',
                                    'mwaeckerlin/nextcloud:signaling', 'mwaeckerlin/nextcloud:appapi-harp',
-                                   'mwaeckerlin/nextcloud:office-test', 'mwaeckerlin/redis',
+                                   os.environ.get('NEXTCLOUD_TEST_BROWSER_IMAGE', 'mwaeckerlin/nextcloud:office-test'),
+                                   'mwaeckerlin/redis',
                                    'mwaeckerlin/smtp-relay', 'mariadb:latest', 'collabora/code', 'nats',
                                    'axllent/mailpit', 'python:latest', 'mysql:8.4', 'curlimages/curl:latest']
         images.extend(options.images or [])
@@ -399,7 +405,7 @@ def bind_runtime(cases, environment, options):
         elif case.id == ADMIN_FILTER_CASE:
             selected, tools = [os.environ.get('NEXTCLOUD_TEST_PHP_IMAGE', 'mwaeckerlin/nextcloud:php-fpm')], ['docker']
         elif case.id.startswith('office-selectors.'):
-            selected, tools = ['mwaeckerlin/nextcloud:office-test'], ['docker']
+            selected, tools = [os.environ.get('NEXTCLOUD_TEST_BROWSER_IMAGE', 'mwaeckerlin/nextcloud:office-test')], ['docker']
         elif case.id.startswith(('e2e.', 'talk.media.', 'talk.turn.', 'appapi.runtime.', 'oidc.')):
             selected, tools = sorted(images), ['docker', 'bash']
         elif case.id == 'build.current-images':
@@ -508,7 +514,7 @@ def main(arguments=None, supplied_module=None):
         raise ValueError('A stop request requires its explicit existing --journal')
     if options.product_root:
         product_root = options.product_root.resolve()
-        if not any(product_root.is_relative_to(base) for base in (ROOT, Path('/tmp/claude-1000'))):
+        if not any(product_root.is_relative_to(base) for base in (ROOT, checkout_images.SCRATCHPAD)):
             raise ValueError('The product fixture must be inside the project or the session scratchpad')
         options.product_root = product_root
     if options.workflow:
@@ -549,7 +555,7 @@ def main(arguments=None, supplied_module=None):
             raise ValueError('A selected test source changed during inventory construction: ' + name)
     if options.product_root:
         product_root = options.product_root.resolve()
-        if not any(product_root.is_relative_to(base) for base in (ROOT, Path('/tmp/claude-1000'))):
+        if not any(product_root.is_relative_to(base) for base in (ROOT, checkout_images.SCRATCHPAD)):
             raise ValueError('The product fixture must be inside the project or the session scratchpad')
         source['product-root'] = str(product_root)
         source['product-files'] = source_identity(product_root)

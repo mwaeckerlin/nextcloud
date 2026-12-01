@@ -57,7 +57,14 @@ def close_wizard(page):
         return
     page.locator(dialog).focus()
     page.keyboard.press('Escape')
-    page.wait_for_selector(dialog, state='detached', timeout=15_000)
+    try:
+        page.wait_for_selector(dialog, state='detached', timeout=10_000)
+    except Exception:
+        # the dialog stays on some runners: the route its close calls, then the page again
+        page.evaluate("""async () => (await fetch(OC.generateUrl('/apps/firstrunwizard/wizard'),
+            {method: 'DELETE', headers: {requesttoken: OC.requestToken}})).status""")
+        page.reload(wait_until='domcontentloaded')
+        page.wait_for_selector(dialog, state='detached', timeout=15_000)
 
 
 def identity(page):

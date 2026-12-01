@@ -184,7 +184,14 @@ class BrowserWorker:
         if wizard.count() and wizard.is_visible():
             wizard.focus()
             page.keyboard.press('Escape')
-            wizard.wait_for(state='hidden', timeout=self.fixture['timeout_ms'])
+            try:
+                wizard.wait_for(state='hidden', timeout=10_000)
+            except Exception:
+                # the dialog stays on some runners: the route its close calls, then the page again
+                page.evaluate("""async () => (await fetch(OC.generateUrl('/apps/firstrunwizard/wizard'),
+                    {method: 'DELETE', headers: {requesttoken: OC.requestToken}})).status""")
+                page.reload(wait_until='domcontentloaded')
+                wizard.wait_for(state='hidden', timeout=self.fixture['timeout_ms'])
 
     def join(self, page):
         initial = page.get_by_role('button', name=re.compile(r'^(Start|Join)( this)? call\b')).first

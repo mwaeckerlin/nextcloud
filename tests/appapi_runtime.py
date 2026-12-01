@@ -99,7 +99,7 @@ def validate_attachment(attachment):
 class HarpFixture:
     def __init__(self, options):
         self.root = options.product_root.resolve() if options.product_root else TEST_ROOT
-        if not any(self.root.is_relative_to(base) for base in (TEST_ROOT, Path('/tmp/claude-1000'))):
+        if not any(self.root.is_relative_to(base) for base in (TEST_ROOT, Path('/tmp') / ('claude-' + str(os.getuid())))):
             raise ValueError('The selected AppAPI product source lies outside the project or scratchpad')
         journal = str(options.journal or TEST_ROOT / '.test-results/appapi-runtime.json')
         suffix = hashlib.sha256(journal.encode()).hexdigest()[:12]

@@ -13,6 +13,7 @@ import uuid
 import unittest
 import time
 
+import checkout_images
 from regression_cycle import Case, write_atomic
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -59,7 +60,7 @@ class ShellJourney:
     def __init__(self, options=None):
         selected_product = getattr(options, 'product_root', None)
         self.product_root = selected_product.resolve() if selected_product else ROOT
-        if not any(self.product_root.is_relative_to(base) for base in (ROOT, Path('/tmp/claude-1000'))):
+        if not any(self.product_root.is_relative_to(base) for base in (ROOT, checkout_images.SCRATCHPAD)):
             raise ValueError('The E2E product source must remain inside the project or scratchpad')
         self.path = ROOT / 'tests/e2e/run-compose-e2e.sh'
         self.source = self.path.read_text()
@@ -176,7 +177,7 @@ class ShellJourney:
         log = self.directory / (str(position + 1) + '.log')
         with log.open('w') as output:
             context = json.loads(checked(self.context).read_text())
-            environment = dict(os.environ, NEXTCLOUD_E2E_FIXTURE=str(self.directory),
+            environment = dict(os.environ, **checkout_images.ENVIRONMENT, NEXTCLOUD_E2E_FIXTURE=str(self.directory),
                                NEXTCLOUD_RUNTIME_JOURNAL=str(self.journal),
                                NEXTCLOUD_TEST_GATEWAY=context['gateway'],
                                NEXTCLOUD_TEST_HTTP_PORT=str(context['http']),

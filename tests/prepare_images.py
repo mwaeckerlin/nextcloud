@@ -10,9 +10,11 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import checkout_images
+
 ROOT = Path(__file__).resolve().parent.parent
-IMAGES = {'browser': 'mwaeckerlin/nextcloud:office-test',
-          'media': 'mwaeckerlin/nextcloud:talk-media-test'}
+IMAGES = {'browser': checkout_images.BROWSER, 'media': checkout_images.MEDIA}
 
 
 def checked(path):
@@ -166,6 +168,7 @@ def main(arguments=None):
                'BUILDKIT_HOST', 'BUILDKIT_PROGRESS', 'BUILDX_BUILDER', 'SSH_AUTH_SOCK',
                'PACTA_LOCK_HOLDER_MACHINE', 'MACHINE_LOCK_DOCKER_OWNER'}
     environment = {name: value for name, value in os.environ.items() if name in allowed}
+    environment.update(checkout_images.ENVIRONMENT)
     environment['COMPOSE_DISABLE_ENV_FILE'] = '1'
     environment['COMPOSE_ENV_FILES'] = str(ROOT / '.env.sample')
     os.environ.clear()

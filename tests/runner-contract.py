@@ -18,7 +18,7 @@ DEFINITION_INPUTS = ('tests/regression.py', 'tests/regression_cycle.py', 'tests/
 
 def scratchpad_root():
     """The per-user scratchpad directory the protection tests place their scratch folders in."""
-    path = Path(tempfile.gettempdir()) / ('claude-' + str(os.getuid()))
+    path = Path('/tmp') / ('claude-' + str(os.getuid()))
     path.mkdir(mode=0o700, exist_ok=True)
     return str(path)
 FIXTURE = '''import pathlib
@@ -387,7 +387,7 @@ if __name__ == '__main__':
         root = Path(folder)
         root.mkdir(parents=True, exist_ok=True)
         (root / 'tests').mkdir()
-        for filename in ['regression.py', 'regression_cycle.py']:
+        for filename in ['regression.py', 'regression_cycle.py', 'checkout_images.py']:
             shutil.copy2(ROOT / 'tests' / filename, root / 'tests' / filename)
         (root / 'tests/probe-contract.py').write_text(FIXTURE)
         return root
@@ -457,7 +457,7 @@ if __name__ == '__main__':
 class BranchPathTests(unittest.TestCase):
     def fixture(self, root, scratch):
         (root / 'tests').mkdir(parents=True)
-        for name in ('regression.py', 'regression_cycle.py', 'branch-rules.py'):
+        for name in ('regression.py', 'regression_cycle.py', 'branch-rules.py', 'checkout_images.py'):
             shutil.copy2(ROOT / 'tests' / name, root / 'tests' / name)
         (root / 'tests/probe-contract.py').write_text(FIXTURE)
         content = 'branches: ["new"]\nbranch-tags: ' + json.dumps([

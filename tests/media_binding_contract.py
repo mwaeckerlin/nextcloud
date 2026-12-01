@@ -93,7 +93,7 @@ class DockerBoundary:
     def run(self, command, **kwargs):
         self.commands.append(command)
         if command[:3] == ['docker', 'image', 'inspect']:
-            identity = 'sha256:browser' if command[-1].endswith(':office-test') else 'sha256:media'
+            identity = 'sha256:browser' if ':office-test-' in command[-1] else 'sha256:media'
             return subprocess.CompletedProcess(command, 0, identity, '')
         if command[:2] == ['docker', 'ps']:
             return subprocess.CompletedProcess(command, 0, 'janus-container', '')

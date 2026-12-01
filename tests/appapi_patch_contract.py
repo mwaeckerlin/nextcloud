@@ -177,7 +177,7 @@ class PatchFixture(ProcessFixture):
         super().__init__(options)
         self.variant = 'appapi-patch:' + self.image
         product = options.product_root.resolve() if options.product_root else TEST_ROOT
-        if not any(product.is_relative_to(base) for base in (TEST_ROOT, Path('/tmp/claude-1000'))):
+        if not any(product.is_relative_to(base) for base in (TEST_ROOT, Path('/tmp') / ('claude-' + str(os.getuid())))):
             raise ValueError('The selected AppAPI build patch must remain inside the project or scratchpad')
         self.patch = product / 'php-fpm/patch-appapi.php'
         self.patch = regression.inside_root(self.patch, product)

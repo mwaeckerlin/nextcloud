@@ -1,7 +1,10 @@
 services:
   talk-media-browser:
-    build: tests/e2e/talk-media
-    image: mwaeckerlin/nextcloud:talk-media-test
+    build:
+      context: tests/e2e/talk-media
+      args:
+        BASE_IMAGE: ${NEXTCLOUD_TEST_BROWSER_IMAGE:?the tag of the browser image of this checkout}
+    image: ${NEXTCLOUD_TEST_MEDIA_IMAGE:?the tag of the media image of this checkout}
     profiles:
       - tools
     network_mode: host

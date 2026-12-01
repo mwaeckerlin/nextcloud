@@ -1,4 +1,5 @@
 """Verify project-local ownership without requiring an AI queue installation."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,7 +21,16 @@ root = Path(__file__).resolve().parent.parent
 args = sys.argv[1:]
 with (root / 'docker-calls.log').open('a') as output:
     output.write(json.dumps(args) + '\\n')
-if args[0] == 'ps':
+if args[0] == 'ps' and '--format' in args:
+    print(os.environ.get('FIXTURE_STACK_CONTAINERS', ''))
+elif args[0] in ('volume', 'network') and args[1] == 'ls':
+    if os.environ.get('FIXTURE_LISTING_FAILS') == args[0]:
+        print('Error: the listing failed', file=sys.stderr)
+        sys.exit(1)
+    # the project label and the name filter select different resources
+    selection = args[args.index('--filter') + 1]
+    print(os.environ.get('FIXTURE_' + ('BY_LABEL_' if selection.startswith('label=') else 'BY_NAME_') + args[0].upper() + 'S', ''))
+elif args[0] == 'ps':
     print('fixture-container')
 elif args[0] == 'compose' and 'config' in args:
     print(json.dumps({'services': {'probe': {'image': 'fixture'}},
@@ -50,7 +60,7 @@ else:
 
 
 class LocalOwnership(unittest.TestCase):
-    def invoke(self, directory, reject=False, prepare=False, foreign_network=False, ready=False, **flags):
+    def invoke(self, directory, reject=False, prepare=False, foreign_network=False, ready=False, stack=False, **flags):
         root = Path(directory)
         (root / 'tests').mkdir()
         (root / 'bin').mkdir()
@@ -67,7 +77,8 @@ class LocalOwnership(unittest.TestCase):
         if foreign_network:
             environment['FIXTURE_FOREIGN_NETWORK'] = '1'
         environment.update(flags)
-        action = ['prepare', str(root / '.test-results/owner.json')] if prepare else ['ready' if ready else 'wait']
+        action = (['prepare', str(root / '.test-results/owner.json')] if prepare
+                  else ['verify-stack'] if stack else ['ready' if ready else 'wait'])
         observed = subprocess.run([sys.executable, str(root / 'tests/owned_compose.py'), *action],
                                   cwd=root, env=environment, capture_output=True, text=True, timeout=5)
         return root, observed
@@ -113,6 +124,72 @@ class LocalOwnership(unittest.TestCase):
             configuration = json.loads((root / '.test-results/owner.json').read_text())
             for kind, name in [('services', 'probe'), ('networks', 'private'), ('volumes', 'data')]:
                 self.assertEqual(configuration[kind][name]['labels']['claude.machine-run'], 'immutable-local-fixture')
+                self.assertEqual(configuration[kind][name]['labels']['nextcloud.e2e-owner'],
+                                 self.owner_of(root))
+
+    @staticmethod
+    def owner_of(path):
+        return hashlib.sha256(str(Path(path).resolve()).encode()).hexdigest()[:8]
+
+    def removal(self, **listings):
+        """Run verify-stack; `{own}` in a listing is the owner label of the copied checkout, `{foreign}` the
+        one of another checkout path, and `{queue}` the attribution value of the queue run."""
+        with tempfile.TemporaryDirectory(prefix='nextcloud-stack-removal-') as directory:
+            values = {'own': self.owner_of(directory),
+                      'foreign': self.owner_of('/another/checkout/of/the/same/repository'),
+                      'queue': 'immutable-local-fixture'}
+            flags = {name: (value.replace('{own}', values['own']).replace('{foreign}', values['foreign'])
+                            .replace('{queue}', values['queue']) if isinstance(value, str) else value)
+                     for name, value in listings.items()}
+            return self.invoke(directory, stack=True, **flags)[1]
+
+    def refused(self, **listings):
+        observed = self.removal(**listings)
+        self.assertNotEqual(observed.returncode, 0, observed.stdout + observed.stderr)
+        self.assertIn('stays', observed.stdout + observed.stderr)
+
+    def test_a_stack_whose_every_resource_carries_this_checkout_is_removable(self):
+        observed = self.removal(
+            FIXTURE_STACK_CONTAINERS='c1 {own}\nc2 {own}',
+            FIXTURE_BY_LABEL_VOLUMES='local-test-fixture_data {own}\nexplicit-name-volume {own}',
+            FIXTURE_BY_NAME_VOLUMES='local-test-fixture_data {own}',
+            FIXTURE_BY_LABEL_NETWORKS='local-test-fixture_default {own}',
+            FIXTURE_BY_NAME_NETWORKS='local-test-fixture_default {own}')
+        self.assertEqual(observed.returncode, 0, observed.stdout + observed.stderr)
+
+    def test_a_name_that_only_contains_the_project_prefix_is_ignored(self):
+        observed = self.removal(FIXTURE_BY_NAME_VOLUMES='foreign-local-test-fixture_data',
+                                FIXTURE_BY_NAME_NETWORKS='foreign-local-test-fixture_default')
+        self.assertEqual(observed.returncode, 0, observed.stdout + observed.stderr)
+
+    def test_an_empty_stack_is_removable(self):
+        self.assertEqual(self.removal().returncode, 0)
+
+    def test_a_container_of_another_checkout_without_a_label_or_with_the_queue_value_keeps_the_stack(self):
+        for listing in ('c1 {foreign}', 'c1', 'c1 {queue}', 'c1 {own}\nc2 {foreign}', 'c1 {foreign}\nc2 {own}'):
+            with self.subTest(listing=listing):
+                self.refused(FIXTURE_STACK_CONTAINERS=listing)
+
+    def test_a_resource_found_only_by_the_project_label_of_another_owner_keeps_the_stack(self):
+        for kind in ('VOLUMES', 'NETWORKS'):
+            for listing in ('explicit-name {foreign}', 'explicit-name', 'explicit-name {queue}',
+                            'local-test-fixture_x {own}\nexplicit-name {foreign}'):
+                with self.subTest(kind=kind, listing=listing):
+                    self.refused(**{'FIXTURE_BY_LABEL_' + kind: listing})
+
+    def test_a_resource_found_only_by_the_name_prefix_of_another_owner_keeps_the_stack(self):
+        for kind in ('VOLUMES', 'NETWORKS'):
+            for listing in ('local-test-fixture_x {foreign}', 'local-test-fixture_x', 'local-test-fixture_x {queue}',
+                            'local-test-fixture_y {own}\nlocal-test-fixture_x {foreign}'):
+                with self.subTest(kind=kind, listing=listing):
+                    self.refused(**{'FIXTURE_BY_NAME_' + kind: listing})
+
+    def test_a_listing_that_fails_keeps_the_stack(self):
+        for kind in ('volume', 'network'):
+            with self.subTest(kind=kind):
+                observed = self.removal(FIXTURE_LISTING_FAILS=kind)
+                self.assertNotEqual(observed.returncode, 0)
+                self.assertIn('could not be listed', observed.stdout + observed.stderr)
 
     def test_preparation_refuses_an_existing_foreign_network(self):
         with tempfile.TemporaryDirectory(prefix='nextcloud-foreign-network-') as directory:

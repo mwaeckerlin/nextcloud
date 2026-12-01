@@ -13,12 +13,40 @@ import tempfile
 import time
 import uuid
 
+import checkout_images
 from regression_cycle import Case, write_atomic
 
 ROOT = Path(__file__).resolve().parent.parent
 PROVIDER = 'Authentik Test'
-NEXTCLOUD = 'nextcloud.test:8443'
-AUTHENTIK = 'authentik.test:8443'
+# Both names are served on the standard HTTPS port. The TLS front of the image delivers the Host header
+# without a port, so a name with another port would give Authentik an issuer and endpoint addresses that
+# the clients could not follow.
+NEXTCLOUD = 'nextcloud.test'
+AUTHENTIK = 'authentik.test'
+# a TCP forwarder from port 443, which the reverse proxy cannot bind without root, to its port 8443
+PORT_FORWARD = '''import asyncio
+async def pipe(source, target):
+    try:
+        while data := await source.read(65536):
+            target.write(data)
+            await target.drain()
+    except OSError:
+        pass
+    finally:
+        target.close()
+async def handle(source, target):
+    try:
+        upstream = await asyncio.open_connection('reverse-proxy', 8443)
+    except OSError:
+        target.close()
+        return
+    await asyncio.gather(pipe(source, upstream[1]), pipe(upstream[0], target), return_exceptions=True)
+async def main():
+    server = await asyncio.start_server(handle, '0.0.0.0', 443)
+    async with server:
+        await server.serve_forever()
+asyncio.run(main())
+'''
 TLS_NAME = 'nextcloud.test'
 TLS_NAMES = (TLS_NAME, 'authentik.test')
 TEST_USER = 'oidc-user'
@@ -164,7 +192,7 @@ class OidcFixture:
 
     def images(self):
         authentik = 'mwaeckerlin/nextcloud:oidc-authentik-' + source_hash(ROOT / 'tests/e2e/authentik')[:12]
-        base = local_image('mwaeckerlin/nextcloud:office-test')
+        base = local_image(checkout_images.BROWSER)
         if base is None:
             raise AssertionError('The office browser image is not prepared; run npm run test:runtime:prepare')
         browser = 'mwaeckerlin/nextcloud:oidc-browser-' + hashlib.sha256(
@@ -255,7 +283,7 @@ class OidcFixture:
         nginx['networks'] = {'nxinx-php': None, 'fixture': None}
         tls = project_path(self.certificates())
         services['reverse-proxy'] = {
-            'image': 'mwaeckerlin/reverse-proxy', 'labels': labels, 'networks': {'fixture': {'aliases': list(TLS_NAMES)}},
+            'image': 'mwaeckerlin/reverse-proxy', 'labels': labels, 'networks': {'fixture': None},
             'environment': {'FORWARD': TLS_NAME + ' nextcloud-nginx:8080\nauthentik.test authentik:9000',
                             'DHPARAM_FILE': '/run/secrets/tls_dhparam'},
             'depends_on': {'nextcloud-nginx': {'condition': 'service_started'}},
@@ -263,6 +291,11 @@ class OidcFixture:
                 {'source': 'tls_fullchain', 'target': '/etc/letsencrypt/live/' + name + '/fullchain.pem', 'mode': 292},
                 {'source': 'tls_privkey', 'target': '/etc/letsencrypt/live/' + name + '/privkey.pem', 'mode': 292})]
             + [{'source': 'tls_dhparam', 'mode': 292}]}
+        services['port-forward'] = {
+            'image': 'python:latest', 'command': ['python', '-c', PORT_FORWARD], 'labels': labels,
+            'networks': {'fixture': {'aliases': list(TLS_NAMES)}}, 'user': '65532:65532', 'read_only': True,
+            'sysctls': {'net.ipv4.ip_unprivileged_port_start': '0'}, 'restart': 'no',
+            'depends_on': {'reverse-proxy': {'condition': 'service_started'}}}
         services['nextcloud-db']['networks'] = {'php-db': None}
         services['redis']['networks'] = {'php-redis': None}
         services['access-fix']['networks'] = {'php-db': None}
@@ -293,7 +326,9 @@ class OidcFixture:
             'volumes': [{'type': 'volume', 'source': 'authentik-db', 'target': '/var/lib/postgresql'}],
             'healthcheck': {'test': ['CMD-SHELL', 'pg_isready -U authentik -d authentik'],
                             'interval': '3s', 'timeout': '3s', 'retries': 40}}
-        services['browser'] = {'image': browser_image, 'build': {'context': str(ROOT / 'tests/e2e/oidc')},
+        services['browser'] = {'image': browser_image,
+                               'build': {'context': str(ROOT / 'tests/e2e/oidc'),
+                                         'args': {'BASE_IMAGE': checkout_images.BROWSER}},
                                'profiles': ['tools'], 'labels': labels, 'networks': {'fixture': None},
                                'shm_size': '1gb', 'restart': 'no'}
         used_volumes = {'data', 'config', 'apps', 'db', 'redis', 'authentik-db', 'authentik-media'}
@@ -359,7 +394,7 @@ class OidcFixture:
                 raise AssertionError('Authentik published no discovery document: ' + answer
                                      + ''.join('\n--- log of ' + service + ':\n' + self.logs(service, lines)
                                                for service, lines in (('authentik', 30), ('authentik-worker', 80),
-                                                                      ('reverse-proxy', 30))))
+                                                                      ('reverse-proxy', 30), ('port-forward', 10))))
             time.sleep(5)
 
     def fresh(self):
@@ -377,7 +412,7 @@ class OidcFixture:
         self.compose('start', 'authentik-db', 'nextcloud-db', 'redis', 'access-fix')
         self.compose('start', 'authentik', 'authentik-worker')
         self.wait('authentik', 600, 'Authentik')
-        self.compose('start', 'nextcloud-php-fpm', 'nextcloud-nginx', 'reverse-proxy')
+        self.compose('start', 'nextcloud-php-fpm', 'nextcloud-nginx', 'reverse-proxy', 'port-forward')
         self.wait('nextcloud-php-fpm', 900, 'Nextcloud')
         self.wait_front()
         # Nextcloud trusts the test CA the way an administrator makes it trust a private CA

@@ -1,4 +1,5 @@
 """Exercise browser fixture preparation without reaching the shared Docker daemon."""
+import hashlib
 import json
 import importlib.util
 import os
@@ -11,10 +12,17 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFINITION_INPUTS = ('tests/prepare_images.py', 'tests/office_runtime.py')
+DEFINITION_INPUTS = ('tests/prepare_images.py', 'tests/checkout_images.py', 'tests/office_runtime.py')
+
+
+def private_tags(root):
+    """The browser and media tags a checkout at `root` builds: the product name, the role and the path hash."""
+    owner = hashlib.sha256(str(Path(root).resolve()).encode()).hexdigest()[:8]
+    return ('mwaeckerlin/nextcloud:office-test-' + owner, 'mwaeckerlin/nextcloud:talk-media-test-' + owner)
 FAKE = '''#!/usr/bin/env python3
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 ROOT = Path(__file__).resolve().parent
@@ -29,7 +37,7 @@ if args[:2] == ['image', 'inspect']:
 elif args[0] == 'compose' and 'build' in args:
     with (ROOT / 'build-commands.jsonl').open('a') as output:
         output.write(json.dumps(args) + '\\n')
-    target = 'mwaeckerlin/nextcloud:' + ('office-test' if args[-1] == 'office-browser' else 'talk-media-test')
+    target = os.environ['NEXTCLOUD_TEST_BROWSER_IMAGE' if args[-1] == 'office-browser' else 'NEXTCLOUD_TEST_MEDIA_IMAGE']
     with (ROOT / 'builds.log').open('a') as output:
         output.write(target + '\\n')
     generation = len((ROOT / 'builds.log').read_text().splitlines())
@@ -51,6 +59,8 @@ class RuntimeImagePreparation(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         exec(compile(source.read_bytes(), str(source), 'exec'), module.__dict__)
         fixture = object.__new__(module.OfficeFixture)
+        # the record belongs to the copy of the checkout, whose path hash names its tags
+        fixture.image = private_tags(root)[0]
         identity = record['components']['browser']['image']
         calls = []
 
@@ -96,7 +106,7 @@ class RuntimeImagePreparation(unittest.TestCase):
             self.assertEqual(corrected.returncode, 0, corrected.stdout + corrected.stderr)
             current = json.loads(record_path.read_text())
             self.assertEqual(set(current['images']),
-                             {'mwaeckerlin/nextcloud:office-test', 'mwaeckerlin/nextcloud:talk-media-test'})
+                             set(private_tags(root)))
             self.assertEqual(current['components'], record['components'])
 
     def test_vm_guest_stages_run_no_command_of_the_guest_architecture(self):
@@ -165,8 +175,7 @@ def prepare_images(options):
             replaced = prepare()
             self.assertEqual(replaced.returncode, 0, replaced.stdout + replaced.stderr)
             current = json.loads(record_path.read_text())
-            expected = {**{name: catalog[name] for name in
-                           ('mwaeckerlin/nextcloud:office-test', 'mwaeckerlin/nextcloud:talk-media-test')},
+            expected = {**{name: catalog[name] for name in private_tags(root)},
                         observer: catalog[observer], new_vm: catalog[new_vm]}
             self.assertEqual(current['images'], expected)
             self.assertEqual(current['components']['appapi']['images'],
@@ -183,6 +192,7 @@ def prepare_images(options):
         root = Path(folder)
         (root / 'tests').mkdir()
         shutil.copy2(ROOT / 'tests/prepare_images.py', root / 'tests/prepare_images.py')
+        shutil.copy2(ROOT / 'tests/checkout_images.py', root / 'tests/checkout_images.py')
         for name in ['office', 'talk-media']:
             directory = root / 'tests/e2e' / name
             directory.mkdir(parents=True)
@@ -207,7 +217,7 @@ def prepare_images(options):
             root, fake = self.fixture(folder)
             prepared = self.invoke(root, fake)
             self.assertEqual(prepared.returncode, 0, prepared.stdout + prepared.stderr)
-            expected = ['mwaeckerlin/nextcloud:office-test', 'mwaeckerlin/nextcloud:talk-media-test']
+            expected = list(private_tags(root))
             self.assertEqual((root / 'builds.log').read_text().splitlines(), expected)
             commands = [json.loads(line) for line in (root / 'build-commands.jsonl').read_text().splitlines()]
             self.assertEqual(commands[0][commands[0].index('build'):], ['build', '--pull', 'office-browser'])
@@ -252,8 +262,7 @@ def prepare_images(options):
             updated = self.invoke(root, fake)
             self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
             self.assertEqual((root / 'builds.log').read_text().splitlines(),
-                             ['mwaeckerlin/nextcloud:office-test', 'mwaeckerlin/nextcloud:talk-media-test',
-                              'mwaeckerlin/nextcloud:talk-media-test'])
+                             [*private_tags(root), private_tags(root)[1]])
 
 
 if __name__ == '__main__':

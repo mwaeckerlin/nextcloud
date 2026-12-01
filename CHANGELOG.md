@@ -1,5 +1,13 @@
 # Changelog
 
+- 2026-12-01 **1.1.32**
+    - The end-to-end stack of a checkout carries the label `nextcloud.e2e-owner` (8 hex digits of the hash of the checkout path) on every service, volume and network, beside the attribution of the queue. The stack is removed only after its containers, volumes and networks were listed, by project label and by name prefix, and every one of them carries exactly that owner; a missing, foreign or mixed owner or a failing listing keeps the stack and fails the run. A failing cleanup turns a green run red, and one command of a stack runs at a time under a lock.
+    - The browser and media test images carry the hash of the checkout path in their tags, so another checkout cannot replace the image a run tests with.
+    - The runner tests use the scratchpad of the running user instead of a fixed path.
+    - The test VM starts `dockerd` again: its start line had lost the space before `--host` in 1.1.31.
+    - The Janus journey retries the WebSocket connection until its deadline, because Janus opens the transport after its plugins; the media and OpenID Connect journeys close a first-run dialog that ignores Escape through its close route.
+    - The OpenID Connect test stack serves both names on port 443 through a TCP forwarder in front of the reverse proxy, which delivers the Host header without a port, so Authentik issues addresses without a port.
+
 - 2026-12-01 **1.1.31**
     - The first complete pipeline run of the regression exposed test defects, which this version corrects: the admin overview check accepts the warning about a MariaDB newer than the check supports for the unpinned image `mariadb:latest` only, and the browser check of the administration pages allows the HTTPS and HSTS warnings of the plain http test access; the runner contract no longer names a fixed scratchpad path or leaves a constant out of the extracted binder; the Redis locking check reads the last line of the `occ` output; the media and OpenID Connect journeys close the first-run dialog by its role; the cleanup of the OpenID Connect fixture needs no image list; the test VM starts with an explicit `PATH`; a failed Janus or Authentik start reports the end of the container logs.
 

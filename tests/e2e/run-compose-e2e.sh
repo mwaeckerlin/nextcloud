@@ -108,13 +108,31 @@ url = ws://janus:8188
 "
 export TALK_SIGNALING_CONFIG
 
-cleanup() {
+# One command of this stack runs at a time: the lock of the fixture directory is
+# held until the end of the run.
+exec 9> "${NEXTCLOUD_E2E_FIXTURE}/stack.lock"
+flock -n 9 || { echo "E2E ERROR: another command of the stack ${COMPOSE_PROJECT_NAME} runs" >&2; exit 1; }
+
+# The EXIT trap: the stack is removed only after its containers, volumes and
+# networks were listed and all carry the caller label; a listing that fails keeps
+# the stack. A cleanup that fails turns a green run red.
+WS_CONTAINER="${COMPOSE_PROJECT_NAME}-ws"
+finish() {
+  local status=$?
+  trap - EXIT
   echo "[E2E] Tearing down stack"
-  python3 tests/owned_compose.py verify
-  docker compose down --volumes --remove-orphans
+  if ! python3 tests/image_docker.py rm -f "$WS_CONTAINER" >/dev/null; then
+    echo "E2E ERROR: the stand-in backend ${WS_CONTAINER} could not be removed" >&2
+    [[ "$status" -ne 0 ]] || status=1
+  fi
+  if ! python3 tests/owned_compose.py verify-stack || ! docker compose down --volumes --remove-orphans; then
+    echo "E2E ERROR: the final cleanup of the stack ${COMPOSE_PROJECT_NAME} failed" >&2
+    [[ "$status" -ne 0 ]] || status=1
+  fi
   rm -f "$FIXTURE_ENV"
+  exit "$status"
 }
-trap cleanup EXIT
+trap finish EXIT
 
 fail() { echo "E2E ERROR: $*" >&2; exit 1; }
 
@@ -747,7 +765,6 @@ docker rm -f ${COMPOSE_PROJECT_NAME}-admin-browser >/dev/null 2>&1 || true
 echo "[E2E] Checking the WebSocket app proxy /ws/<appid>/"
 WS_NET="${COMPOSE_PROJECT_NAME}_nginx-collabora"
 python3 tests/image_docker.py rm -f "${COMPOSE_PROJECT_NAME}-ws" >/dev/null
-trap 'WS_EXIT=$?; WS_REMOVE_EXIT=0; python3 tests/image_docker.py rm -f "${COMPOSE_PROJECT_NAME}-ws" >/dev/null || WS_REMOVE_EXIT=$?; cleanup || WS_REMOVE_EXIT=$?; if [[ "$WS_EXIT" == 0 ]]; then WS_EXIT=$WS_REMOVE_EXIT; fi; exit "$WS_EXIT"' EXIT
 python3 tests/image_docker.py run -d --rm --name "${COMPOSE_PROJECT_NAME}-ws" --network "$WS_NET" --network-alias e2e-ws \
   --user 65532:65532 \
   python:latest sh -c 'mkdir -p /tmp/srv/probe && echo ws-proxy-ok > /tmp/srv/probe/answer.txt && cd /tmp/srv && python -m http.server 3001' >/dev/null

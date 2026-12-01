@@ -59,21 +59,33 @@
     }
 
     static async connect(url, timeout) {
-      const socket = new WebSocket(url, 'janus-protocol')
-      await new Promise((resolve, reject) => {
-        const deadline = setTimeout(() => {
-          socket.close()
-          reject(new Error('Janus did not accept the WebSocket connection'))
-        }, timeout)
-        socket.addEventListener('open', () => {
-          clearTimeout(deadline)
-          resolve()
-        }, { once: true })
-        socket.addEventListener('error', () => {
-          clearTimeout(deadline)
-          reject(new Error('The Janus WebSocket connection failed'))
-        }, { once: true })
-      })
+      // Janus opens its WebSocket transport after its plugins, so a refused connection is retried
+      // once a second until the deadline of the whole connection
+      const until = Date.now() + timeout
+      let socket
+      for (;;) {
+        socket = new WebSocket(url, 'janus-protocol')
+        try {
+          await new Promise((resolve, reject) => {
+            const deadline = setTimeout(() => {
+              socket.close()
+              reject(new Error('Janus did not accept the WebSocket connection'))
+            }, Math.max(1, until - Date.now()))
+            socket.addEventListener('open', () => {
+              clearTimeout(deadline)
+              resolve()
+            }, { once: true })
+            socket.addEventListener('error', () => {
+              clearTimeout(deadline)
+              reject(new Error('The Janus WebSocket connection failed'))
+            }, { once: true })
+          })
+          break
+        } catch (error) {
+          if (Date.now() + 1000 >= until) throw error
+          await new Promise(resolve => setTimeout(resolve, 1000))
+        }
+      }
       const client = new JanusSession(socket, timeout)
       const created = await client.request({ janus: 'create' })
       client.session = created.data.id
