@@ -144,6 +144,8 @@ class BrowserWorker:
             '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
             '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling',
             '--disable-renderer-backgrounding',
+            # the container has the default 64 MB of shared memory, too little for decoded video
+            '--disable-dev-shm-usage',
             '--unsafely-treat-insecure-origin-as-secure=' + fixture['nc_url'],
         ])
 

@@ -98,7 +98,13 @@ class E2EConfiguration(unittest.TestCase):
         add('actual-result-mismatch', description, changes={'result': dict(result, description='Another warning')})
         add('known-admin-warning', '', name=allowed_class,
             row={'severity': 'warning', 'name': 'Daemon', 'description': 'No deployment daemon registered'})
-        allowed = allowed_class + '\nOCA\\Settings\\SetupChecks\\SecurityHeaders|Strict-Transport-Security'
+        https_class = 'OCA\\Settings\\SetupChecks\\HttpsUrlGeneration'
+        add('allowed-text-error', '', name=https_class,
+            row={'severity': 'error', 'name': 'HTTPS access', 'description': 'Accessing site insecurely via HTTP. Set up HTTPS.'})
+        add('other-text-error', 'Another text', name=https_class,
+            row={'severity': 'error', 'name': 'HTTPS access', 'description': 'Another text'})
+        allowed = (allowed_class + '\nOCA\\Settings\\SetupChecks\\SecurityHeaders|Strict-Transport-Security\n'
+                   + https_class + '|Accessing site insecurely via HTTP')
         owner = os.environ.get('PACTA_LOCK_HOLDER_MACHINE') or 'local-e2e-' + uuid.uuid4().hex
         image = os.environ.get('NEXTCLOUD_TEST_PHP_IMAGE', 'mwaeckerlin/nextcloud:php-fpm')
         environment = dict(os.environ, NEXTCLOUD_TEST_OWNER=owner, NEXTCLOUD_CONTRACT_IMAGE=image + ':setup-findings')

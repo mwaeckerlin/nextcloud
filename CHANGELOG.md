@@ -1,5 +1,9 @@
 # Changelog
 
+- 2026-12-01 **1.1.35**
+    - The setup check filter of the end-to-end run waives an error of an allowed class only when the allowed entry names a text the description contains, as for the HTTPS error of the plain http test access; an entry without a text still waives warnings only. Two contract cases cover both.
+    - The media browser starts without shared memory use, the Janus connection failure reports its attempts, and a failed AppAPI endpoint call reports its answer.
+
 - 2026-12-01 **1.1.34**
     - A failing removal of the temporary settings file of the end-to-end run turns a green run red; a contract test runs the real cleanup and finish functions of the script for this.
     - The administration pages check in the shared browser takes its allowed texts from the script: the HTTPS and HSTS warnings of the plain http access and the MariaDB version warning accepted for `mariadb:latest`. The setup context for the overview is captured in the section before them.

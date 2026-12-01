@@ -858,7 +858,7 @@ python3 tests/owned_compose.py verify
 #   the signaling server lacking «changed-users»: 2.1.1 of struktur AG is
 #   its latest release and does not have it yet.
 ADMIN_TASKS='OCA\AppAPI\SetupChecks\DaemonCheck
-OCA\Settings\SetupChecks\HttpsUrlGeneration
+OCA\Settings\SetupChecks\HttpsUrlGeneration|Accessing site insecurely via HTTP
 OCA\Settings\SetupChecks\SecurityHeaders|Strict-Transport-Security
 OCA\Talk\SetupCheck\HighPerformanceBackend|missing features: changed-users'"${LOG_TASK}"
 # the log is read once more here: an error entry since the preview that is not

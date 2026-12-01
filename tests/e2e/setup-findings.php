@@ -92,12 +92,14 @@ function filterFindings(string $allowedList, array $context): void {
             if (!in_array($result['severity'], ['error', 'warning'], true)) {
                 continue;
             }
-            if ($result['severity'] === 'warning') {
-                foreach ($allowed as [$allowedClass, $text]) {
-                    if ($class === $allowedClass && str_contains($result['description'], $text)) {
-                        continue 2;
-                    }
+            foreach ($allowed as [$allowedClass, $text]) {
+                // an entry with a text waives what carries that text; an entry without one waives warnings only
+                if ($class === $allowedClass && str_contains($result['description'], $text)
+                    && ($result['severity'] === 'warning' || $text !== '')) {
+                    continue 2;
                 }
+            }
+            if ($result['severity'] === 'warning') {
                 if (knownDatabaseWarning($class, $result, $context)) {
                     fwrite(STDERR, 'known database warning accepted: ' . $result['description'] . ' ' . json_encode([
                         'strict_provider' => $context['strict_provider'] ?? null,

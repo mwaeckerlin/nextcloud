@@ -62,6 +62,7 @@
       // Janus opens its WebSocket transport after its plugins, so a refused connection is retried
       // once a second until the deadline of the whole connection
       const until = Date.now() + timeout
+      let attempts = 0
       let socket
       for (;;) {
         socket = new WebSocket(url, 'janus-protocol')
@@ -82,7 +83,11 @@
           })
           break
         } catch (error) {
-          if (Date.now() + 1000 >= until) throw error
+          attempts += 1
+          if (Date.now() + 1000 >= until) {
+            throw new Error(`${error.message} (${attempts} attempts in ${Date.now() - (until - timeout)} ms, `
+              + `last socket state ${socket.readyState})`)
+          }
           await new Promise(resolve => setTimeout(resolve, 1000))
         }
       }

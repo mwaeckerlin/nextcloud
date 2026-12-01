@@ -738,7 +738,9 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
                 diagnostic = container_logs(php, 60)
                 diagnostic = diagnostic.replace(SHARED_KEY, '[SYNTHETIC-KEY]').replace(values['ADMIN_PASS'], '[SYNTHETIC-PASSWORD]')
                 raise AssertionError('The real Nextcloud AppAPI endpoint returned HTTP ' + str(response.status)
-                                     + ': ' + path + '\nNextcloud PHP fixture log:\n' + diagnostic)
+                                     + ': ' + path + '\nAnswer: ' + payload.decode('utf-8', 'replace')[:1500]
+                                     .replace(SHARED_KEY, '[SYNTHETIC-KEY]').replace(values['ADMIN_PASS'], '[SYNTHETIC-PASSWORD]')
+                                     + '\nNextcloud PHP fixture log:\n' + diagnostic)
             return json.loads(payload)
 
         networks = self.fixture.container('appapi-harp')[1]['NetworkSettings']['Networks']
