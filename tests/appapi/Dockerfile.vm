@@ -9,6 +9,8 @@ COPY --from=docker / /guest
 # architecture: a RUN inside the amd64 guest root fails with an exec format
 # error on an arm64 host.
 RUN apk add --root /guest --arch x86_64 --no-scripts --no-cache --keys-dir /guest/etc/apk/keys --repositories-file /guest/etc/apk/repositories dnsmasq mkinitfs
+# the package scripts did not run, so the account that dnsmasq drops its rights to is created here
+RUN grep -q '^dnsmasq:' /guest/etc/group || echo 'dnsmasq:x:990:' >> /guest/etc/group; grep -q '^dnsmasq:' /guest/etc/passwd || echo 'dnsmasq:x:990:990:dnsmasq:/dev/null:/sbin/nologin' >> /guest/etc/passwd
 COPY --from=harp /usr/local/bin/frpc /guest/usr/local/bin/frpc
 COPY --chmod=755 guest-init /guest/fixture-init
 ADD https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/netboot/vmlinuz-virt /out/vmlinuz

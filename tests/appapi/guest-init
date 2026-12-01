@@ -43,6 +43,12 @@ chmod 600 /etc/frp/client.key /etc/frp/frpc.toml
 (
     mkdir -p /run/dns-hosts
     dnsmasq --keep-in-foreground --no-hosts --no-resolv --server=10.0.2.3 --hostsdir=/run/dns-hosts --address="/legacy-engine/10.0.2.15" --listen-address=127.0.0.1 --bind-interfaces > /run/dnsmasq.log 2>&1 &
+    resolver=$!
+    sleep 2
+    if ! kill -0 "$resolver" 2> /dev/null; then
+        echo 'dnsmasq stopped at its start:'
+        cat /run/dnsmasq.log
+    fi
     printf 'nameserver 127.0.0.1\n' > /etc/resolv.conf
     current_host=''
     while :; do

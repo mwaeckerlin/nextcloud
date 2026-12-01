@@ -148,7 +148,7 @@ def image_records(queue_owner, journal, suffix):
             owner = record.get('owner', '')
             if not re.fullmatch(r'image-resources-[a-f0-9]{16}\.json', path.name) or path.parent != checked(ROOT / '.test-results'):
                 raise ValueError('The image resource rollup identifies another resource directory')
-            if (queue_owner and owner != queue_owner) or (not queue_owner and not re.fullmatch(r'local-(?:image|e2e)-[a-f0-9]{32}', owner)):
+            if (queue_owner and owner != queue_owner) or (not queue_owner and not re.fullmatch(r'local-(?:image|e2e|office-selectors)-[a-f0-9]{32}', owner)):
                 raise ValueError('The image resource rollup requires its original caller; the record names '
                                  + repr(owner) + ' and the cleanup runs as ' + repr(queue_owner or 'a local caller'))
             records[path] = owner

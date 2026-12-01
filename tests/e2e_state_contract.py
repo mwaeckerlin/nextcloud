@@ -425,6 +425,26 @@ class E2EState(unittest.TestCase):
             self.assertNotRegex(body, r'(?m)^trap\s', identity)
         self.assertIn('cleanup', journey.functions)
 
+    def run_final_cleanup(self, work_status=0, rm_status=0, docker_status=0):
+        """Run the real cleanup() and finish() of the script with stand-in resource operations."""
+        text = (ROOT / 'tests/e2e/run-compose-e2e.sh').read_text()
+        functions = ''.join(re.search(r'(?ms)^' + name + r'\(\) \{.*?^\}\n', text).group(0)
+                            for name in ('cleanup', 'finish'))
+        script = ('python3() { return 0; }\n'
+                  'docker() { return ' + str(docker_status) + '; }\n'
+                  'rm() { return ' + str(rm_status) + '; }\n'
+                  'WS_CONTAINER=fixture-ws\nFIXTURE_ENV=/nonexistent/fixture.env\nCOMPOSE_PROJECT_NAME=fixture\n'
+                  + functions + '(exit ' + str(work_status) + ')\nfinish\n')
+        return subprocess.run(['bash', '-c', script], capture_output=True, text=True, timeout=30)
+
+    def test_a_failed_final_cleanup_turns_a_green_run_red_and_a_red_run_stays_red(self):
+        for work, rm, docker, expected in ((0, 0, 0, 0), (0, 1, 0, 1), (0, 0, 1, 1), (3, 0, 0, 3), (3, 1, 0, 3)):
+            with self.subTest(work=work, rm=rm, docker=docker):
+                observed = self.run_final_cleanup(work, rm, docker)
+                self.assertEqual(observed.returncode, expected, observed.stdout + observed.stderr)
+                if rm or docker:
+                    self.assertIn('E2E ERROR', observed.stderr)
+
     def test_context_replace_failure_leaves_no_partial_context(self):
         with tempfile.TemporaryDirectory(prefix='e2e-context-failure-') as folder:
             directory = Path(folder) / '.test-results/e2e-fixture-abcdef123456'

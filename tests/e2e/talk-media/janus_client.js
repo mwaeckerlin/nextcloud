@@ -70,7 +70,7 @@
             const deadline = setTimeout(() => {
               socket.close()
               reject(new Error('Janus did not accept the WebSocket connection'))
-            }, Math.max(1, until - Date.now()))
+            }, Math.max(1, Math.min(5000, until - Date.now())))
             socket.addEventListener('open', () => {
               clearTimeout(deadline)
               resolve()

@@ -31,7 +31,7 @@ services:
     restart: unless-stopped
 
   nextcloud-nginx:
-    image: mwaeckerlin/nextcloud:nginx-v1.1.33
+    image: mwaeckerlin/nextcloud:nginx-v1.1.34
     environment:
       WEBROOT: ${WEBROOT:-}
       MAX_INPUT_TIME: ${MAX_INPUT_TIME:-3600}
@@ -48,7 +48,7 @@ services:
       - nginx-signaling
 
   nextcloud-php-fpm:
-    image: mwaeckerlin/nextcloud:php-fpm-v1.1.33
+    image: mwaeckerlin/nextcloud:php-fpm-v1.1.34
     environment:
       HOST: ${HOST}
       PROTOCOL: ${PROTOCOL:-https}
@@ -91,7 +91,7 @@ services:
       - php-redis
 
   notify-push:
-    image: mwaeckerlin/nextcloud:notify-push-v1.1.33
+    image: mwaeckerlin/nextcloud:notify-push-v1.1.34
     environment:
       NEXTCLOUD_URL: http://nextcloud-nginx:8080${WEBROOT:-}
       REDIS_URL: redis://redis
@@ -113,7 +113,7 @@ services:
       - php-redis
 
   signaling:
-    image: mwaeckerlin/nextcloud:signaling-v1.1.33
+    image: mwaeckerlin/nextcloud:signaling-v1.1.34
     environment:
       NEXTCLOUD_URL: http://nextcloud-nginx:8080${WEBROOT:-}
       NEXTCLOUD_PUBLIC_URL: ${PROTOCOL:-https}://${HOST}${WEBROOT:-}
@@ -136,7 +136,7 @@ services:
       - signaling-nats
 
   janus:
-    image: mwaeckerlin/nextcloud:janus-v1.1.33
+    image: mwaeckerlin/nextcloud:janus-v1.1.34
     environment:
       JANUS_PUBLIC_IP: ${TALK_PUBLIC_IP:-}
       JANUS_RTP_MIN_PORT: ${JANUS_RTP_MIN_PORT:-20000}
@@ -148,7 +148,7 @@ services:
       - talk-media
 
   coturn:
-    image: mwaeckerlin/nextcloud:coturn-v1.1.33
+    image: mwaeckerlin/nextcloud:coturn-v1.1.34
     environment:
       TURN_REALM: ${TURN_HOST:-${HOST}}
       TURN_EXTERNAL_IP: ${TALK_PUBLIC_IP:-}

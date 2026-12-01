@@ -129,7 +129,10 @@ cleanup() {
     echo "E2E ERROR: the final cleanup of the stack ${COMPOSE_PROJECT_NAME} failed" >&2
     failed=1
   fi
-  rm -f "$FIXTURE_ENV"
+  if ! rm -f "$FIXTURE_ENV"; then
+    echo "E2E ERROR: the temporary settings file ${FIXTURE_ENV} could not be removed" >&2
+    failed=1
+  fi
   return "$failed"
 }
 # The EXIT trap keeps the status of the work and turns a green run red when the
@@ -727,18 +730,13 @@ if [[ "$NC_MAJOR" == 31 && "$RD_UNFIXED" == yes ]]; then
   LOG_TASK=$'\nOCA\\LogReader\\SetupChecks\\LogErrors'
 fi
 
-# --- The administration pages in a real browser: every warning and error they
-# show fails the test, except the AppAPI deploy daemon the README leaves to
-# the administrator, and two texts Nextcloud shows as a warning card whatever
-# the configuration: the risk of PDF scripting under Basic settings, and that
-# mobile clients make no end-to-end encrypted calls under Talk. The overview
-# of a Nextcloud major version past its end of life, 30 and 31 today, says so
-# from the answer of the update server of Nextcloud, which no image changes.
-echo "[E2E] Checking the administration pages in a browser"
-# The browser reaches Nextcloud over plain http without the reverse proxy of
-# production, so the overview warns about HTTPS and HSTS. The warning about a
-# MariaDB newer than the check supports stays allowed only where
-# setup-findings.php accepts it for the unpinned image mariadb:latest.
+# What the administration pages in the browser may show, for the section after
+# this one, which the journey runs in its shared browser and reads
+# BROWSER_ALLOWED from the saved state. The browser reaches Nextcloud over plain
+# http without the reverse proxy of production, so the overview warns about HTTPS
+# and HSTS. The warning about a MariaDB newer than the check supports is allowed
+# only where setup-findings.php accepts it for the unpinned image mariadb:latest;
+# the same context filters the setup checks of the overview below.
 python3 tests/owned_compose.py verify
 SETUP_DB_CONTAINER=$(docker compose ps --quiet nextcloud-db)
 SETUP_DB_IMAGE=$(docker inspect --format '{{.Config.Image}}' "$SETUP_DB_CONTAINER")
@@ -751,6 +749,15 @@ SETUP_EARLY=$(nc_curl -u "${ADMIN_USER}:${ADMIN_PASS}" -H 'OCS-APIRequest: true'
 DATABASE_ALLOWED=$(docker compose exec -T nextcloud-php-fpm php /tmp/setup-findings.php database "$SETUP_DB_CONTEXT" <<<"$SETUP_EARLY")
 BROWSER_ALLOWED="AppAPI|Enabling PDF scripting|do not support end-to-end encrypted calls|The version you are running is not maintained anymore|Accessing site insecurely via HTTP|The \`Strict-Transport-Security\` HTTP header is not set${LOG_ALLOWED}"
 [[ -z "$DATABASE_ALLOWED" ]] || BROWSER_ALLOWED="${BROWSER_ALLOWED}|${DATABASE_ALLOWED}"
+
+# --- The administration pages in a real browser: every warning and error they
+# show fails the test, except the AppAPI deploy daemon the README leaves to
+# the administrator, and two texts Nextcloud shows as a warning card whatever
+# the configuration: the risk of PDF scripting under Basic settings, and that
+# mobile clients make no end-to-end encrypted calls under Talk. The overview
+# of a Nextcloud major version past its end of life, 30 and 31 today, says so
+# from the answer of the update server of Nextcloud, which no image changes.
+echo "[E2E] Checking the administration pages in a browser"
 docker rm -f ${COMPOSE_PROJECT_NAME}-admin-browser >/dev/null 2>&1 || true
 ADMIN_EXIT=0
 docker compose run --name ${COMPOSE_PROJECT_NAME}-admin-browser --entrypoint python3 \

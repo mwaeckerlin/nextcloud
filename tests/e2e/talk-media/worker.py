@@ -196,7 +196,13 @@ class BrowserWorker:
     def join(self, page):
         initial = page.get_by_role('button', name=re.compile(r'^(Start|Join)( this)? call\b')).first
         initial.wait_for(state='visible', timeout=self.fixture['timeout_ms'])
-        initial.click()
+        try:
+            initial.click()
+        except Exception as error:
+            # an error message of Talk covers the button: name it in the failure
+            messages = ' | '.join(page.locator('.toastify').all_inner_texts())
+            raise RuntimeError('The call button could not be clicked; messages on the page: '
+                               + (messages or 'none') + '; ' + str(error).splitlines()[0]) from error
         page.wait_for_function("""() => [...document.querySelectorAll('.media-settings, button')].some(element =>
             element.getClientRects().length && (element.matches('.media-settings')
               || /^(Leave|End) call\\b/.test(element.getAttribute('aria-label') || element.innerText.trim())))""",

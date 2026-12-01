@@ -1,5 +1,12 @@
 # Changelog
 
+- 2026-12-01 **1.1.34**
+    - A failing removal of the temporary settings file of the end-to-end run turns a green run red; a contract test runs the real cleanup and finish functions of the script for this.
+    - The administration pages check in the shared browser takes its allowed texts from the script: the HTTPS and HSTS warnings of the plain http access and the MariaDB version warning accepted for `mariadb:latest`. The setup context for the overview is captured in the section before them.
+    - The Janus journey retries its WebSocket connection every 5 seconds; a covered call button names the error message of Talk in the failure.
+    - The test VM creates the account of `dnsmasq`, because the package scripts do not run for the guest, and reports a `dnsmasq` that stopped at its start.
+    - The cleanup of the image rollup accepts the records of the office selector tests.
+
 - 2026-12-01 **1.1.33**
     - The end-to-end run keeps its stack between its sections again: the exit handler of 1.1.32 was installed in every section and removed the stack after the first one. A contract test fails when a section installs an exit trap.
     - The OpenID Connect test stack and all its services, volumes and networks carry the owner label of the checkout; its port forwarder runs as a non-root user.

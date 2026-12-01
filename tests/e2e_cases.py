@@ -271,7 +271,7 @@ def office_settings(journey, kind):
         raise ValueError('The Office fixture belongs to another retained caller')
     extra = {}
     for line in checked(journey.state).read_text().splitlines():
-        match = re.fullmatch(r'declare (?:-x|--) (FILE_ID|DAV_PUBLIC_BASE|TEST_DOC|LOG_ALLOWED)=(.*)', line)
+        match = re.fullmatch(r'declare (?:-x|--) (FILE_ID|DAV_PUBLIC_BASE|TEST_DOC|LOG_ALLOWED|BROWSER_ALLOWED)=(.*)', line)
         if match:
             if match[1] in extra:
                 raise ValueError('The Office fixture repeats a saved setting')
@@ -282,8 +282,10 @@ def office_settings(journey, kind):
             raise ValueError('The Office fixture has no retained uploaded document')
         settings.update(FILE_ID=extra['FILE_ID'], DAV_URL=extra['DAV_PUBLIC_BASE'].rstrip('/') + '/' + extra['TEST_DOC'])
     else:
-        settings['ALLOWED'] = ('AppAPI|Enabling PDF scripting|do not support end-to-end encrypted calls|'
-                               'The version you are running is not maintained anymore' + extra.get('LOG_ALLOWED', ''))
+        # the script saved what the browser may show; without it only the base list applies
+        settings['ALLOWED'] = extra.get('BROWSER_ALLOWED') or (
+            'AppAPI|Enabling PDF scripting|do not support end-to-end encrypted calls|'
+            'The version you are running is not maintained anymore' + extra.get('LOG_ALLOWED', ''))
     return settings
 
 
