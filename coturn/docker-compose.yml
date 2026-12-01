@@ -1,0 +1,4 @@
+services:
+  coturn:
+    build: .
+    image: mwaeckerlin/nextcloud:coturn

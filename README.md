@@ -1,44 +1,50 @@
 # Minimalistic Secure Nextcloud Docker Images
 
-Lean, hardened Nextcloud stack with two images:
+Nextcloud stack with separate HTTP, PHP-FPM, push and Talk services:
 
-- [mwaeckerlin/nextcloud:nginx]: NGINX Nextcloud frontend in only 317MB
-- [mwaeckerlin/nextcloud:php-fpm]: PHP‑FPM Nextcloud backend in only 647MB
+- [mwaeckerlin/nextcloud:nginx]: NGINX Nextcloud frontend with browser assets
+- [mwaeckerlin/nextcloud:php-fpm]: PHP-FPM Nextcloud backend with PHP code
 
 This splitting is in accordance to Docker philosophy of having only one server process per image and to NGINX which splits PHP processing into a separate service. It therefore also follows strong microservice architecture.
 
-Both together are the most lean and secure images for Nextcloud:
+The HTTP and PHP-FPM images provide:
  - extremely small size, minimalistic dependencies
  - no shell, only the server command
  - small attack surface
  - starts as non-root user
  - configuration and secrets hidden in the backend service only
- - all PHP files are empty stubs in the NGINX frontend
- - passwords never in environment variables, delivered as Docker secrets
+ - shipped Nextcloud PHP files are empty stubs in the NGINX frontend
+ - the standard stack injects password files through Docker secrets
 
-Most of the combined 964MB footprint is the Nextcloud distribution itself. Each image keeps only the part its server reads: `nginx` the files a browser requests, `php-fpm` the PHP code with empty JavaScript and CSS files and no source maps.
+Each image keeps the part its server reads: `nginx` the files a browser requests, `php-fpm` the PHP code with empty JavaScript and CSS files. Both retain `apps/settings/js/map-test.js.map` for the administration setup check and omit the other source maps. Image sizes depend on the selected Nextcloud release and base images.
+
+All features are listed in [FEATURES.md](FEATURES.md), all tests in [TESTS.md](TESTS.md), the architecture is described in [ARCHITECTURE.md](ARCHITECTURE.md); `npm run build:doc` renders its diagrams with PlantUML.
 
 Compared to the official [nextcloud] image, this package has:
  - Less attack surface.
  - Better encapsulation.
  - Running as non-privileged user.
- - Much smaller: ~317MB (nginx) + ~647MB (php-fpm) vs. ~1.43GB for the official `nextcloud:latest` image.
- - Clear segmentation: only NGINX can reach PHP, only PHP can reach the DB; networks are isolated and marked `encrypted` (e.g. when run in Docker Swarm).
+ - Each runtime omits the parts of the shipped distribution served by the other image.
+ - Separate networks limit access to PHP and the database; PHP-FPM and Client Push share the database network.
  - Headless: no shell, no package manager at runtime.
  - Configurable via environment (NGINX through envwrap templates, Nextcloud via `custom.config.php` reading `getenv()`).
- - No Nextcloud PHP file available in NGINX frontend, all PHP files emptied.
- - Passwords never exposed: delivered as Docker secrets, mounted as read-only tmpfs inside containers.
+ - Shipped Nextcloud PHP files are emptied in the NGINX frontend; the shared custom-apps volume still contains installed app files.
+ - The standard Compose files grant each service only its required secret files.
 
 
 ## Volumes / Persistence
 
-All mutable Nextcloud data lives in these directories:
+All mutable data of the stack lives in the volumes of `docker-compose.yml`:
 
-| Mount in container | Docker volume | Content                    |
-|--------------------|---------------|----------------------------|
-| `/app/data`        | `nc-data`     | User files and uploads     |
-| `/app/config`      | `nc-config`   | `config.php` and fragments |
-| `/app/custom_apps` | `nc-apps`     | User-installed apps        |
+| Service | Mount in container | Docker volume | Content |
+| --- | --- | --- | --- |
+| `nextcloud-php-fpm` | `/app/data` | `data` | User files and uploads |
+| `nextcloud-php-fpm` | `/app/config` | `config` | `config.php` and fragments |
+| `nextcloud-php-fpm` | `/app/custom_apps` | `apps` | User-installed apps |
+| `nextcloud-db` | `/var/lib/mysql` | `db` | The database |
+| `redis` | `/data` | `redis` | Data of `mwaeckerlin/redis` |
+
+`nextcloud-nginx` mounts `apps` read-only, `notify-push` mounts `config` read-only.
 
 ### Permissions
 
@@ -46,15 +52,17 @@ The runtime user comes from the base images and is not root. The helper service 
 
 ### First-run initialization
 
-On first start, Docker initializes the `nc-config` volume from the image content of `/app/config`. This seeds these PHP config files:
+On first start, Docker initializes the `config` volume from the image content of `/app/config`. This seeds these PHP config files:
 
-- `autoconfig.php`: consumed by Nextcloud on the first web request to perform a fully headless installation (reads DB credentials from Docker secrets, admin credentials from the secret or auto-generates them).
+- `autoconfig.php`: first-request installer when the bootstrap CLI installation has not completed; reads database and administrator credentials from secret files before environment fallbacks and generates an administrator password when empty.
 - `custom.config.php`: a persistent config fragment always loaded alongside `config.php`; reads `HOST`, `PROTOCOL`, `WEBROOT`, `DEBUG` from environment variables at every request.
 
 
 ## Secrets
 
-Passwords are delivered as Docker secrets — never as plain environment variables. They are mounted read-only as tmpfs files at `/run/secrets/` and never appear in `docker inspect` or process listings.
+The standard Compose files inject passwords as files under `/run/secrets/` and keep their values out of the container's configured environment. [Docker Compose delivers each secret through a file bind mount](https://docs.docker.com/compose/how-tos/use-secrets/). [Docker Swarm secrets](https://docs.docker.com/engine/swarm/secrets/) use encrypted storage and transport and an in-memory mount for Linux service tasks.
+
+During unattended installation, the bootstrap passes the database and administrator passwords to `occ maintenance:install` as process arguments. An operator with access to those processes can inspect their arguments. The generated administrator-password fallback also writes its value to the container log, as described below.
 
 The stack needs these secrets:
 
@@ -64,21 +72,23 @@ The stack needs these secrets:
 | `nextcloud_admin_password` | `nextcloud-php-fpm`                 | Initial Nextcloud admin password |
 | `nextcloud_smtp_password` | `nextcloud-php-fpm`, optional        | Password of an external mail server; see [Mail server](#mail-server) |
 | `nextcloud_redis_password` | `nextcloud-php-fpm`, optional       | Password of Redis, where `REDIS_PASSWORD` of `mwaeckerlin/redis` sets one |
-| `nextcloud_signaling_secret` | `nextcloud-php-fpm`, with Talk    | Secret Nextcloud shares with the signaling server; see [Talk high-performance backend](#talk-high-performance-backend) |
-| `talk_signaling_config`  | `signaling`, with Talk                | Configuration of the signaling server, its secrets included |
+| `nextcloud_oidc_client_secret` | `nextcloud-php-fpm`, optional | Client secret of the identity provider; see [OpenID Connect](#openid-connect) |
+| `nextcloud_signaling_secret` | `nextcloud-php-fpm`, with Talk    | Secret Nextcloud shares with the signaling server; see [Talk high-performance backend](#talk-backend) |
+| `nextcloud_turn_secret` | `nextcloud-php-fpm`, `coturn` | Shared TURN authentication secret |
+| `talk_signaling_config` | `signaling`, optional legacy overlay | Operator-supplied signaling configuration |
+| `nextcloud_harp_secret` | `appapi-harp`, optional | Shared key entered when registering the AppAPI daemon |
 
 ### Creating secrets
 
-In production on a docker swarm, use secrets. For `docker compose`, passwords are passed via environment variables, which Docker Compose reads from a `.env` file. For testing copy the sample: `cp .env.sample .env`, for more security, generate strong random passwords once:
+In production on a Docker Swarm, use external secrets. For `docker compose`, Compose reads secret values from the host environment or `.env` and injects the files described above. For a new installation, copy `.env.sample` to `.env`, run `chmod 600 .env` before entering credentials, and set the four required values. Alternatively, this command creates a fresh private settings file. Retain an existing `.env` and its credentials:
 
 ```sh
-printf "NEXTCLOUD_DB_PASSWORD=%s\nNEXTCLOUD_ADMIN_PASSWORD=%s\n" \
-  "$(pwgen -sy 40 1)" "$(pwgen -sy 40 1)" > .env
+(umask 077; printf "NEXTCLOUD_DB_PASSWORD=%s\nNEXTCLOUD_ADMIN_PASSWORD=%s\nNEXTCLOUD_SIGNALING_SECRET=%s\nNEXTCLOUD_TURN_SECRET=%s\n" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" "$(openssl rand -hex 32)" > .env)
 ```
 
 Keep `.env` out of version control (added to `.gitignore`). Docker Compose picks it up automatically on `docker compose up`.
 
-Install `pwgen` if needed: `apt install pwgen` / `brew install pwgen`.
+Generate additional shared keys with `openssl rand -hex 32`.
 
 If `nextcloud_admin_password` is absent or empty, a random password is generated and written to the container log:
 
@@ -102,11 +112,11 @@ Then initialize Swarm and create the secrets (once per swarm):
 
 ```sh
 docker swarm init
-docker secret create nextcloud_db_password    - <<<$(pwgen -sy 40 1)
-docker secret create nextcloud_admin_password - <<<$(pwgen -sy 40 1)
+docker secret create nextcloud_db_password    - <<<$(openssl rand -hex 32)
+docker secret create nextcloud_admin_password - <<<$(openssl rand -hex 32)
 ```
 
-The `<<<` herestring avoids a trailing newline. Swarm secrets are encrypted at rest and never exposed via `docker inspect`.
+The Bash `<<<` here-string adds a trailing newline; Nextcloud's PHP secret readers trim surrounding whitespace. Create `nextcloud_signaling_secret` and `nextcloud_turn_secret` in the same way, mark all four as `external: true`, and retain their values across upgrades. `docker secret inspect` returns the Swarm secret's metadata rather than its value.
 
 
 ## Environment Variables
@@ -118,11 +128,12 @@ The `<<<` herestring avoids a trailing newline. Swarm secrets are encrypted at r
   - `WEBROOT`: optional URL prefix such as `/nextcloud`; must match the PHP-FPM `WEBROOT` value.
   - `MAX_INPUT_TIME` (default `3600`): seconds NGINX waits for php-fpm (`fastcgi_read_timeout`, `fastcgi_send_timeout`); set it to the same value as on `nextcloud-php-fpm`.
   - `NOTIFY_PUSH_HOST` (default `notify-push`): push server of [Client Push](#client-push) behind `/push/`; NGINX answers 502 there while none runs.
-  - `TALK_SIGNALING_HOST` (default `signaling`): signaling server of the [Talk high-performance backend](#talk-high-performance-backend) behind `/standalone-signaling/`; 502 while none runs.
+  - `TALK_SIGNALING_HOST` (default `signaling`): signaling server of the [Talk backend](#talk-backend) behind `/standalone-signaling/`; 502 while none runs.
+  - `APPAPI_HARP_HOST` (default `appapi-harp`): optional HaRP service behind `/exapps/`.
 
 - **nextcloud-php-fpm**
   - `ADMIN_USER`: Nextcloud admin login name; default `admin`.
-  - `ADMIN_PWD`: admin password for the first installation; the secret `nextcloud_admin_password` takes precedence. Empty, Nextcloud installs on the first request with a generated password, which stands in the container log.
+  - `ADMIN_PWD`: admin password for the first installation. The bootstrap CLI installer uses a nonempty variable before `nextcloud_admin_password`; the first-request installer in `autoconfig.php` reads an available secret file before the variable. If the first-request installer receives an empty password, it generates one and writes it to the container log.
   - `HOST`: public hostname (e.g. `cloud.example.com`); always extends `trusted_domains` and is the base for generated public URLs. Empty together with `URL`, it is `localhost:8824`.
   - `URL`: the same setting as `HOST`, the name of the legacy image; `HOST` takes precedence when both are set.
   - `DOMAIN`: legacy alias for `HOST` (kept for backwards compatibility in startup/runtime fallback logic).
@@ -140,7 +151,7 @@ The `<<<` herestring avoids a trailing newline. Swarm secrets are encrypted at r
   - `MYSQL_HOST`: database hostname; default `mysql`, set to `nextcloud-db` in the compose setup.
   - `MYSQL_USER`: database user; default `nextcloud`.
   - `MYSQL_DATABASE`: database name; default `nextcloud`.
-  - `MYSQL_PASSWORD`: database password; the secret `nextcloud_db_password` takes precedence. Empty, Nextcloud installs with SQLite.
+  - `MYSQL_PASSWORD`: database password. After the legacy link variable below, the bootstrap CLI installer uses a nonempty variable before `nextcloud_db_password`; `autoconfig.php` reads an available secret file before the variable. An empty password in the first-request installer selects SQLite.
   - `MYSQL_ENV_MYSQL_USER`, `MYSQL_ENV_MYSQL_PASSWORD`, `MYSQL_ENV_MYSQL_DATABASE`: set by a docker link to a container named `mysql`; they take precedence over `MYSQL_USER`, `MYSQL_PASSWORD` and `MYSQL_DATABASE`, as in the legacy image.
   - `OFFICE_WOPI_URL`: internal Collabora endpoint; default `http://collabora:9980`.
   - `OFFICE_PUBLIC_WOPI_URL`: optional override for the public WOPI URL; by default it is derived from `PROTOCOL://HOST[/WEBROOT]`.
@@ -153,8 +164,10 @@ The `<<<` herestring avoids a trailing newline. Swarm secrets are encrypted at r
   - `TRUSTED_PROXIES`: addresses or networks, separated by spaces or commas, whose `X-Forwarded-For` Nextcloud reads as the client address. Unset, a list saved in `config.php` applies, otherwise the private networks `10.0.0.0/8 172.16.0.0/12 192.168.0.0/16`, in which Docker creates its networks. Trade-off: every container in these networks could claim another client address. A reverse proxy in front of `nginx` adds the real address on the right of `X-Forwarded-For`, and Nextcloud takes that one. Where clients reach the port of `nginx` directly and arrive with a private address, they can claim any address and so bypass the brute-force protection of the login. This happens through the routing mesh of a swarm (`ports` in mode `ingress`) and through `docker-proxy`. In that case `TRUSTED_PROXIES` names the address of the proxy, or the port is published in mode `host`.
   - `REDIS_HOST`, `REDIS_PORT` (default `6379`), secret `nextcloud_redis_password` or `REDIS_PASSWORD`: Redis for file locking and the cache all php-fpm containers share; the compose setup sets `REDIS_HOST: redis`. Unset, Nextcloud locks files in the database.
   - `NOTIFY_PUSH_HOST`: the push server of [Client Push](#client-push); set, the start installs the app `notify_push` and sends the clients to `<public URL>/push`. `NOTIFY_PUSH_ENDPOINT` sets another address.
-  - `TALK_SIGNALING_HOST`: the signaling server of the [Talk high-performance backend](#talk-high-performance-backend); set, the start installs Talk and registers it at `<public URL>/standalone-signaling`. `TALK_SIGNALING_URL` sets another address.
+  - `TALK_SIGNALING_HOST`: the signaling server of the [Talk backend](#talk-backend); set, the start installs Talk and registers it at `<public URL>/standalone-signaling`. `TALK_SIGNALING_URL` sets another address.
+  - `TURN_HOST`, `TURN_PORT` (default `3478`), `TURN_PROTOCOLS` (default `udp,tcp`): public TURN endpoint registered with the Docker secret `nextcloud_turn_secret`. An unset `TURN_HOST` leaves saved TURN settings in effect.
   - `MAIL_SMTPHOST`, `MAIL_SMTPPORT`, `MAIL_SMTPSECURE`, `MAIL_SMTPNAME`, `MAIL_SMTPPASSWORD`: an external mail server; see [Mail server](#mail-server).
+  - `OIDC_DISCOVERY_URI`, `OIDC_PROVIDER_ID` (default `oidc`), `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET_FILE` (default `/run/secrets/nextcloud_oidc_client_secret`), `OIDC_UNIQUE_UID`, `OIDC_GROUPS`, `OIDC_ONLY`: login with an identity provider; see [OpenID Connect](#openid-connect).
   - `NC_<key>`: Nextcloud itself reads every setting of `config.php` from a variable of that name, e.g. `NC_mail_smtpauthtype`; such a variable takes precedence over every config file.
 
 - **collabora**
@@ -190,6 +203,38 @@ For Gmail it is `smtp.gmail.com`, port `465` with `MAIL_SMTPSECURE: ssl`, the Gm
 
 Any other mail setting, and any setting of `config.php`, is set by the variable `NC_<key>` that Nextcloud reads itself, e.g. `NC_mail_smtpauthtype`; it takes precedence over everything above. The same order — variable, then saved value, then image default — holds for `default_phone_region` (default `CH`) and `maintenance_window_start` (default `1`).
 
+### OpenID Connect
+
+Setting `OIDC_DISCOVERY_URI` adds a login with an identity provider such as Authentik, Keycloak or Entra ID beside the normal login. At every start the image installs the official app `user_oidc` from the App Store and registers or updates one provider with `occ user_oidc:provider`. Register the redirect URI `<public URL>/apps/user_oidc/code` at the provider; the login uses the authorization code flow.
+
+| Variable | Meaning |
+| --- | --- |
+| `OIDC_DISCOVERY_URI` | discovery address of the provider, ending in `/.well-known/openid-configuration`; without it the image installs and changes nothing |
+| `OIDC_PROVIDER_ID` | identifier of the provider, default `oidc`; the login page shows it on its button (`Log in with <identifier>`). Another value registers a second provider and leaves the first in place; `occ user_oidc:provider <identifier> --delete` removes it |
+| `OIDC_CLIENT_ID` | client ID registered at the provider; required |
+| `OIDC_CLIENT_SECRET_FILE` | file with the client secret, default `/run/secrets/nextcloud_oidc_client_secret`; required |
+| `OIDC_UNIQUE_UID` | `1` builds the user ID of Nextcloud from provider and subject, `0` uses the subject alone; unset keeps the setting of the provider (`1` for a new provider) |
+| `OIDC_GROUPS` | `1` creates the groups of the `groups` claim and puts the user into them at every login, `0` stops it; unset keeps the setting of the provider (`0` for a new provider) |
+| `OIDC_ONLY` | `1` makes the provider the only login (`allow_multiple_user_backends` `0`): the login page forwards to the provider, and administrators sign in with the password at `<public URL>/index.php/login?direct=1`; `0` restores the login form beside the provider; unset keeps the saved setting |
+
+```yaml
+  nextcloud-php-fpm:
+    environment:
+      OIDC_DISCOVERY_URI: https://auth.example.com/application/o/nextcloud/.well-known/openid-configuration
+      OIDC_CLIENT_ID: nextcloud
+      OIDC_GROUPS: 1
+    secrets:
+      - nextcloud_oidc_client_secret
+
+secrets:
+  nextcloud_oidc_client_secret:
+    environment: NEXTCLOUD_OIDC_CLIENT_SECRET
+```
+
+A variable that is set takes effect at the next start; one that is unset leaves the setting as an administrator saved it under Administration settings › OpenID Connect. A switch takes `1`, `true`, `yes` or `on` for on and `0`, `false`, `no` or `off` for off, in any case. A missing client ID, a missing, unreadable or empty secret file, an address that is no http or https URL, an identifier with other characters than letters, digits, space, dot, dash and underscore, and any other switch value stop the configuration as a whole, and so does an installation that is not finished: the start log names the cause in a line `OpenID Connect is not configured: …` and no setting changes. An `http` discovery address works and logs a line `warning:` that the login data of the provider travel unencrypted. A newline at the end of the secret file is harmless, because `user_oidc` trims the secret. The log line `user_oidc:provider <identifier> returned 0` confirms the registration. The start hands the secret to `user_oidc` as `--clientsecret-file`, so no command line carries it. A release of `user_oidc` without that option, which a Nextcloud major version without the newer app would install, logs `OpenID Connect is not configured: this Nextcloud release has no --clientsecret-file`; the app stays installed and enabled, and the provider and the login setting stay as they were. A provider with a certificate of a private CA needs that CA imported into Nextcloud with `occ security:certificates:import`; the suite does this for its test CA.
+
+Trade-offs: the app `user_oidc` answers a login over plain http with «You must access Nextcloud with HTTPS to use OpenID Connect», so Nextcloud sits behind a TLS front such as [mwaeckerlin/reverse-proxy] with `PROTOCOL: https`; the suite runs it that way, with a test CA. A provider on a private address needs `NC_allow_local_remote_servers: "true"`, which also lets every app of this Nextcloud fetch internal addresses, so a provider on a public address with HTTPS is the default recommendation. `OIDC_ONLY=1` locks everyone out whose account does not exist at the provider; keep a local administrator and note the `?direct=1` address. The session of an OpenID Connect login authenticates the OCS API like a local one (the suite checks this), so an app service that asks Nextcloud who owns a session cookie needs no password for these users.
+
 ### Further PHP settings
 
 The base image `mwaeckerlin/php-fpm` also knows `POST_MAX_SIZE`, `MAX_EXECUTION_TIME` and `MAX_CHILDREN`. In this image they follow the variables of the legacy image and are not set on their own: `UPLOAD_MAX_FILESIZE` sets `post_max_size`, `MAX_INPUT_TIME` sets `max_execution_time`, `MAX_REQUEST_WORKERS` sets `pm.max_children`.
@@ -209,7 +254,7 @@ So `max_connections` must stay above `MAX_REQUEST_WORKERS` with room for backgro
 
 ```yaml
   nextcloud-db:
-    image: mariadb:11.8
+    image: mariadb:latest
     command: --max-connections=500
 ```
 
@@ -248,6 +293,8 @@ The paths of the legacy image lead to the same place: `/var/www/nextcloud` is a 
 
 Beside php-fpm, `/usr/local/bin/cron.php` runs `/app/cron.php` every 15 minutes and `occ files:scan --all` once a day; the first run switches Nextcloud's background jobs to cron mode. Once per start it also runs, while Nextcloud already answers, `/usr/local/bin/db-auth.php`, `occ db:add-missing-indices` again, `/usr/local/bin/row-format.php` and `/usr/local/bin/setup-checks.php`. The last one runs the setup checks of the admin overview with `occ setupchecks`, repairs what an `occ` command repairs, runs them again and writes every error and warning that stays into the container log, as lines `nextcloud-setup-check: …`, ending with `no errors and no warnings` or the number that remains.
 
+The bootstrap reaps registered background processes after they exit while retaining each synchronous command's exit code and complete stdout and stderr. A derived PHP entrypoint registers each background `proc_open` resource in `$bootstrapBackgroundProcesses` before including `/usr/local/bin/office-bootstrap.php`. The bootstrap leaves unregistered child processes to their caller.
+
 ### Admin overview
 
 Administration settings › Overview lists the setup checks of Nextcloud. The tests run every check through the route this page calls and fail on every error and warning, except the ones below that need a service outside these images.
@@ -258,16 +305,16 @@ The images settle these checks themselves:
 | --- | --- |
 | MySQL row format | Tables created before MariaDB 10.2.2 and MySQL 5.7.9 kept `ROW_FORMAT=COMPACT`. The migrations of Nextcloud never change the format of an existing table, and its collation repair touches only tables with a wrong collation, so no `occ` command fixes them. `row-format.php` converts each such table with `ALTER TABLE … ROW_FORMAT=DYNAMIC, ALGORITHM=INPLACE, LOCK=NONE` and logs every table with its duration; Nextcloud reads and writes the table meanwhile. |
 | Database missing indices, columns, primary keys, big integer conversion, mimetype migration, system address book | `occ db:add-missing-indices` at the start and once more beside php-fpm; the others through `setup-checks.php` with the `occ` command each check names. |
-| JavaScript source maps | `nginx` keeps `apps/settings/js/map-test.js.map`, the one map file the check requests. |
+| JavaScript source maps | Both images keep `apps/settings/js/map-test.js.map`: PHP builds its URL and NGINX serves it. |
 | PHP OPcache | `OPCACHE_INTERNED_STRINGS_BUFFER`, default `32`. |
 | Configuration server ID | `SERVER_ID`, or a value derived from the host name of the container. |
 | Forwarded for headers | `TRUSTED_PROXIES`, default the private networks of Docker. |
 | Transactional file locking | Redis with `REDIS_HOST`, the service `redis` of the compose setup. |
 | Client Push | the image `mwaeckerlin/nextcloud:notify-push`, see [Client Push](#client-push). |
-| High-performance backend | `docker-compose.talk.yml`, see [Talk high-performance backend](#talk-high-performance-backend). |
+| High-performance backend | Signaling, Janus and TURN in the standard stack; see [Talk backend](#talk-backend). |
 | Errors in the log of a fresh installation | The start creates `appdata/theming/global`, without which the background job `MigrateBackgroundImages` of Nextcloud fails once. |
 | Errors in the log, code integrity, memory cache | the log file for `logreader` with `LOG_MAX_SIZE`, the build signs the release again, APCu as local cache. |
-| Database version | The compose setup runs `mariadb:11.8`, the newest MariaDB that Nextcloud 32 to 35 support, and `mariadb:11.4` on the branches `new-30` and `new-31`, because Nextcloud 30 and 31 support MariaDB up to 11.4; the tag `mariadb` without a version delivers MariaDB 13, and the admin overview warns about it. A database outside this stack needs a version Nextcloud supports. |
+| Database version | Every compose setup follows `mariadb:latest`, including version branches. A newer MariaDB may precede Nextcloud's declared support and leave this warning visible. Existing data needs the database release's supported upgrade path. |
 | Version not maintained | Nextcloud 30 and 31 are past their end of life: the overview of `nginx-nc30`, `php-fpm-nc30` and of 31 says «The version you are running is not maintained anymore», from the answer of the update server of Nextcloud. They carry the patched PHP so that an installation on them can upgrade to 32 and on. |
 | Errors in the log on Nextcloud 31 | richdocuments of the Nextcloud 31 line writes an error into `nextcloud.log` on every preview of an office file: `RemoteService::convertFileTo()` closes the stream with `fclose()` in line 71 after the HTTP client has already closed it, and PHP throws a `TypeError`. richdocuments fixed it in commit `02f87c2a9c` for issue #5743 and backported the fix to `stable32`, `stable33` and `stable34`; `stable31` has no backport. The image cannot patch the app, which comes from the App Store with the signature of Nextcloud. The tests of `new-31` convert an office file to a preview themselves and accept the warning only while every error in the log is this one. |
 | Second factor configuration | The installation enables the shipped app `twofactor_totp`, as Nextcloud enables it from 33 on; Nextcloud 30 to 32 ship it disabled and warn that no second factor provider is available. Two-factor authentication stays optional for the users. |
@@ -276,11 +323,11 @@ The images settle these checks themselves:
 
 These need the administrator:
 
-- **Reverse proxy:** `.well-known` URLs and `Strict-Transport-Security` are answered by the proxy in front of `nginx`. It forwards every `/.well-known` path except `acme-challenge` to `nginx` and sets HSTS on forwarded responses; [mwaeckerlin/reverse-proxy] does both from version 2.0.7.
+- **Reverse proxy:** `.well-known` URLs and `Strict-Transport-Security` are answered by the proxy in front of `nginx`. It forwards every `/.well-known` path except `acme-challenge` to `nginx` and sets HSTS on forwarded HTTPS responses with `max-age=15552000` or greater; [mwaeckerlin/reverse-proxy] handles these paths and HSTS from version 2.0.7. Configure the header where TLS terminates, including when using another reverse proxy.
 - **MySQL 9:** an installation on MySQL whose accounts still log in with `mysql_native_password` needs, before the upgrade to MySQL 9: `ALTER USER 'nextcloud'@'%' IDENTIFIED WITH caching_sha2_password BY '<password>';`, the same for `'root'@'%'` and `'root'@'localhost'` with the root password, and the option `--mysql-native-password` removed from the command of the server, because MySQL 9 knows neither the method nor the option.
 - **Saved debug level:** an installation of the legacy image may hold `loglevel` `0` in `config.php`, which writes every debug line into the log. `LOGLEVEL=2` overrides it.
 - **Code integrity of an earlier scan:** Nextcloud shows the result of the last full scan until **Rescan** runs it again; an app that was updated since appears with files it no longer has.
-- **AppAPI deploy daemon** (check `OCA\AppAPI\SetupChecks\DaemonCheck`): AppAPI installs external apps as containers of their own and needs a daemon that starts them through the Docker socket of the host. These images do not provide it: a container with the Docker socket controls every container of the host and is root there. Whoever wants external apps registers a daemon under Administration settings › AppAPI, as the [AppAPI documentation](https://docs.nextcloud.com/server/latest/admin_manual/exapps_management/AppAPIAndExternalApps.html) describes; whoever does not disables the app with `occ app:disable app_api`, and the warning disappears.
+- **AppAPI deploy daemon** (check `OCA\AppAPI\SetupChecks\DaemonCheck`): enable the optional [HaRP profile](#appapi), register its daemon and run Test Deploy when external apps are needed. AppAPI can be disabled when external apps are not used.
 
 ### Client Push
 
@@ -292,269 +339,194 @@ Desktop and mobile clients of Nextcloud learn about changed files from a push se
 
 `occ notify_push:self-test` in `nextcloud-php-fpm` checks the whole chain. The App Store updates the app, and the weekly rebuild of the image takes the matching release of the push server along.
 
-### Talk high-performance backend
+### Talk backend
 
-Without it Talk carries calls of two or three participants, and the admin overview reports an error. `docker-compose.talk.yml` adds the signaling server of struktur AG (`strukturag/nextcloud-spreed-signaling`) and NATS, its message bus:
+The standard stack includes the full Talk high-performance backend: `signaling` handles call signaling, `nats` carries its messages, `janus` forwards audio and video, and `coturn` relays media for participants behind firewalls. No additional Talk compose file is needed. The images `signaling`, `janus` and `coturn` each run one service as the non-root user of `mwaeckerlin/scratch`, without a shell.
+
+Set `NEXTCLOUD_SIGNALING_SECRET` and `NEXTCLOUD_TURN_SECRET` to separate random values in the deployment settings. The services read them as Docker secrets. The signaling image generates its configuration, including session keys, and connects to Janus and NATS. The PHP start installs Talk, registers the public signaling URL and configures TURN with the same TURN secret. Registration uses the configuration type declared by the installed Talk version, including the JSON settings of earlier releases. Existing TURN servers remain available; the configured server is updated on subsequent starts.
+
+For a public installation, set these values in the deployment's `.env`:
+
+```dotenv
+HOST=cloud.example.com
+PROTOCOL=https
+TURN_HOST=turn.example.com
+TALK_PUBLIC_IP=203.0.113.10
+TALK_BIND_ADDRESS=0.0.0.0
+TURN_PORT=3478
+JANUS_RTP_MIN_PORT=20000
+JANUS_RTP_MAX_PORT=20100
+TURN_MIN_PORT=49160
+TURN_MAX_PORT=49200
+```
+
+Replace the example addresses with the actual public hostname and IP address. `TURN_HOST` must resolve directly to that IP, including when Nextcloud itself is behind a CDN. Publish an AAAA record only when the host and firewall also provide working IPv6. `TALK_PUBLIC_IP` is the numeric public address that Janus and TURN advertise; set it when Docker or a router places them behind NAT. Leave it empty only in a local test where clients can reach the addresses the containers advertise.
+
+`TURN_PORT` is the public port. `TURN_LISTEN_PORT` is the internal unprivileged port, default `3478`. `TURN_PROTOCOLS` selects `udp`, `tcp` or `udp,tcp`, default `udp,tcp`. Increase the media ranges when concurrent calls need more relay ports and open the corresponding ranges on the firewall. `TURN_RELAY_THREADS` controls the number of relay worker threads, default `2`.
+
+#### Firewall
+
+Allow the following inbound traffic on the Docker host and, if present, the upstream router or cloud firewall:
+
+| Source | Public destination | Protocol | Destination service |
+| --- | --- | --- | --- |
+| Browsers and Nextcloud clients | Nextcloud public IP, port 443 | TCP | HTTPS reverse proxy, including `/standalone-signaling/` WebSockets |
+| Let's Encrypt validation servers | Nextcloud public IP, port 80 | TCP | Traefik HTTP-01 certificate validation in the example stack |
+| Browsers and Nextcloud clients | TURN public IP, `TURN_PORT`, default 3478 | UDP and TCP | `coturn`, internal `TURN_LISTEN_PORT` |
+| Media peers | Talk public IP, `JANUS_RTP_MIN_PORT` to `JANUS_RTP_MAX_PORT`, default 20000–20100 | UDP | `janus` |
+| Media peers | TURN public IP, `TURN_MIN_PORT` to `TURN_MAX_PORT`, default 49160–49200 | UDP | `coturn` relay sockets |
+
+On a NAT router, forward these ports to the Docker host. Keep the Janus and TURN relay port numbers unchanged across every forwarding step. An outbound firewall must allow Janus and TURN to send UDP media to the peer addresses and ports negotiated by ICE, and allow the corresponding return traffic. The HTTP reverse proxy handles HTTPS and WebSockets; TURN and RTP ports reach the containers directly.
+
+When Janus and TURN share a private network, they must also reach each other's advertised media addresses. A router using the public IP for this traffic needs hairpin NAT or equivalent routing back to the Docker host. Verify a call forced through TURN from an external network; a direct connection does not exercise this route. The [upstream TURN guide](https://nextcloud-talk.readthedocs.io/en/latest/TURN/) describes this NAT case and external relay checks.
+
+The standard stack keeps signaling's port 8080 and ports 4222, 8188 and 6379 private. Local-engine HaRP also keeps ports 8780 and 8782 private. The optional [remote-engine overlay](#remote-engine) publishes its explicitly bound FRP port and requires the additional TCP firewall rule documented there; HaRP's HTTP port 8780 stays private.
+
+For networks that permit TURN only over TCP port 443, give TURN a separate public IP and set `TURN_PORT=443`, keeping `TURN_LISTEN_PORT=3478`. Set `HTTPS_BIND_ADDRESS` to the HTTPS IP in the example, and `TALK_BIND_ADDRESS` to the TURN IP. `TALK_BIND_ADDRESS` selects the address used for TURN and media port publication. A single IP cannot bind the HTTPS proxy and TURN to TCP 443 simultaneously. The included TURN service uses `turn:` over UDP or TCP; it does not provide `turns:` TLS.
+
+#### Verification
+
+Open Administration settings › Talk. The high-performance backend check must reach `https://cloud.example.com/standalone-signaling` and report its media gateway. Check the TURN server there, then join a call with clients on separate networks and verify audio and video in both directions. A signaling welcome response alone does not prove media forwarding. The suite requires non-silent decoded audio and decoded video frames through Janus and through direct and forced-relay Talk calls, as well as authenticated data relay through TURN.
+
+The old command with `-f docker-compose.talk.yml` remains available for installations that supply their own `talk_signaling_config`. Its `[mcu]` section needs `type = janus` and `url = ws://janus:8188` to use the media gateway. New installations use the standard compose file and the generated configuration.
+
+### AppAPI
+
+AppAPI manages external Nextcloud apps, which run as separate containers instead of PHP code inside Nextcloud. Many AI integrations use this mechanism. The usual PHP apps work without a deploy daemon.
+
+The HaRP profile below requires Nextcloud 32 or later and its corresponding AppAPI line, starting with AppAPI 32. [Nextcloud's HaRP documentation](https://github.com/nextcloud/HaRP#nextcloud-appapi-haproxy-reversed-proxy-harp) introduces HaRP with Nextcloud 32; the [AppAPI 32 manifest](https://github.com/nextcloud/app_api/blob/v32.0.0/appinfo/info.xml) declares Nextcloud 32 as its dependency. The `nc30` and `nc31` images retain their earlier AppAPI deployment mechanisms. Use this profile after upgrading to Nextcloud 32 or later.
+
+The PHP image applies [patch-appapi.php](php-fpm/patch-appapi.php) to the shipped AppAPI before signing the release. It compares known PHP method tokens, accepting whitespace, comments and equivalent quoted constants. Command dispatch uses `/usr/bin/php` with literal arguments. Implementations that wait for child completion close stdin and read stdout and stderr together, retaining their exit-status and output logging. Earlier asynchronous implementations retain their string interface and return once the child starts; that return value does not report the child's eventual exit status. Releases without a shipped AppAPI skip this patch; an unrecognized method or caller stops the build for review.
+
+The patch covers `/app/apps/app_api`. An App Store update can install a newer AppAPI in `/app/custom_apps`, which Nextcloud selects ahead of the shipped copy. That copy retains its vendor code and signature and receives no runtime patch. Its compatibility with the shell-free PHP image depends on its upstream process implementation. Run Test Deploy after an AppAPI update; rebuilding the image updates its shipped copy and leaves the installed App Store copy in place.
+
+HaRP is optional and starts only with the `appapi` profile and a selected overlay. Use either the local-engine overlay or the remote-engine overlay below. The PHP and NGINX containers receive no socket access. ExApp bind mounts are disabled by default through `APPAPI_BIND_MOUNTS_DISABLED=true`; enabling them also grants access to host paths on the selected engine.
+
+#### Local engine
+
+`docker-compose.appapi.yml` gives HaRP access to the Docker socket, allowing it to create and manage containers on that host. A read-only bind mount of the socket still permits Docker API writes.
+
+Set `NEXTCLOUD_HARP_SECRET` to a separate random value. Determine the socket's numeric group with `stat -c '%g' /var/run/docker.sock` and set `DOCKER_SOCKET_GID` to it. `DOCKER_SOCKET_PATH` selects another socket. Set `APPAPI_NEXTCLOUD_URL` to the public Nextcloud URL, including `WEBROOT` where applicable.
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.talk.yml up
+docker compose -f docker-compose.yml -f docker-compose.appapi.yml --profile appapi up -d
 ```
 
-`nginx` forwards `/standalone-signaling/` to the signaling server. With `TALK_SIGNALING_HOST` set, the start of `nextcloud-php-fpm` installs Talk from the App Store and registers the signaling server at `<public URL>/standalone-signaling`, or at `TALK_SIGNALING_URL`; the shared secret comes from the secret `nextcloud_signaling_secret` and never stands on a command line.
+The same command works from `example/`. In Administration settings › AppAPI, register the daemon using these values:
 
-The signaling server reads its whole configuration, its secrets included, from the secret `talk_signaling_config`. Its content, with the four values generated once, for example with `pwgen -s 64 1`:
+| Field | Value |
+| --- | --- |
+| Template | HaRP Proxy (Docker) |
+| Protocol and host | HTTP, `appapi-harp:8780` |
+| FRP address | `appapi-harp:8782` |
+| Docker engine port | `24000` |
+| Nextcloud URL | The public URL set in `APPAPI_NEXTCLOUD_URL` |
+| Network | `APPAPI_NETWORK`, default `nextcloud-appapi` |
+| Shared key | The value supplied as `NEXTCLOUD_HARP_SECRET` |
+| Default daemon | Enabled |
 
-```ini
-[http]
-listen = 0.0.0.0:8080
+Use “Check connection”, register the daemon and run “Test Deploy”. Verify that the test app is initialized and enabled. HaRP and ExApps share the named network, while NGINX forwards `/exapps/` to HaRP. The persistent volume `harp-certs` contains the FRP certificates used by installed ExApps; keep it across container replacements.
 
-[sessions]
-hashkey = <64 random characters>
-blockkey = <exactly 16 random characters>
+The HaRP image derives from Nextcloud's rolling `:release` channel. Its official runtime requires HAProxy, FRP, Python and a supervising shell. This optional component retains that upstream runtime as an exception to the separate, shell-free service images. It runs as UID 65532 with a read-only root filesystem and a writable configuration directory in tmpfs.
 
-[clients]
-internalsecret = <random characters>
+#### Remote engine
 
-[backend]
-backends = nextcloud
-timeout = 10
-connectionsperhost = 8
+`docker-compose.appapi.remote.yml` connects HaRP to NGINX and PHP-FPM without mounting a Docker socket on the Nextcloud host. A native FRP client on the engine host forwards its local Docker socket through mutual TLS to HaRP. That client needs access to the engine's socket, which permits managing every container of that engine. Use a dedicated engine where external apps need separation from other workloads. The [upstream remote-engine instructions](https://github.com/nextcloud/HaRP#remote-docker-engines-via-frp) describe this connection.
 
-[nextcloud]
-# the public URL of Nextcloud, with its WEBROOT
-urls = https://cloud.example.com
-secret = <the same value as the secret nextcloud_signaling_secret>
+Set `NEXTCLOUD_HARP_SECRET` and `APPAPI_NEXTCLOUD_URL` as above. Set `APPAPI_FRP_BIND_ADDRESS` to the actual interface address that the remote engine can reach, and `APPAPI_FRP_PORT` to its public TCP port, default `8782`. The bind address defaults to `127.0.0.1`, so remote access requires an explicit change. Start the remote overlay from the repository or from `example/`:
 
-[nats]
-url = nats://nats:4222
-
-[mcu]
-type =
+```sh
+docker compose -f docker-compose.yml -f docker-compose.appapi.remote.yml --profile appapi up -d
 ```
 
-In a swarm both secrets are created with `docker secret create nextcloud_signaling_secret -` and `docker secret create talk_signaling_config server.conf`; `docker-compose.talk.yml` reads them from `NEXTCLOUD_SIGNALING_SECRET` and `TALK_SIGNALING_CONFIG` for Docker Compose.
+On the HaRP host, copy only the client certificate, its private key and the CA certificate from the persistent certificate volume:
 
-The signaling server relays the messages of a call between the browsers; the audio and video still flow directly between the participants. Calls with many participants also need a media server (Janus, `[mcu] type = janus`) and a TURN server for participants behind restrictive firewalls; both need UDP ports reachable from the internet and are not part of `docker-compose.talk.yml`.
+```sh
+mkdir -m 700 harp-frpc
+docker compose -f docker-compose.yml -f docker-compose.appapi.remote.yml --profile appapi cp appapi-harp:/certs/frp/client.crt harp-frpc/client.crt
+docker compose -f docker-compose.yml -f docker-compose.appapi.remote.yml --profile appapi cp appapi-harp:/certs/frp/client.key harp-frpc/client.key
+docker compose -f docker-compose.yml -f docker-compose.appapi.remote.yml --profile appapi cp appapi-harp:/certs/frp/ca.crt harp-frpc/ca.crt
+chmod 600 harp-frpc/client.key
+```
+
+On the remote engine host, create a private `harp-frpc` directory and transfer these three files over SSH or another authenticated encrypted channel. Install the upstream `frpc` client and create `harp-frpc/frpc.toml` with these values, replacing the hostname and shared key:
+
+```toml
+serverAddr = "harp.example.com"
+serverPort = 8782
+loginFailExit = false
+transport.tls.certFile = "client.crt"
+transport.tls.keyFile = "client.key"
+transport.tls.trustedCaFile = "ca.crt"
+transport.tls.serverName = "harp.nc"
+metadatas.token = "replace-with-NEXTCLOUD_HARP_SECRET"
+
+[[proxies]]
+remotePort = 24001
+name = "remote-docker-engine"
+type = "tcp"
+[proxies.plugin]
+type = "unix_domain_socket"
+unixPath = "/var/run/docker.sock"
+```
+
+Keep `transport.tls.serverName` equal to `harp.nc`, use the configured public FRP port as `serverPort`, and set `unixPath` to that engine's actual socket. Restrict the private key and configuration to the FRP client's operating-system user. Start it from `harp-frpc` with `frpc -c frpc.toml`. Each engine needs its own proxy name and `remotePort` in `24001`–`24099`; `APPAPI_DOCKER_ENGINE_PORTS` controls the ports HaRP accepts and defaults to `24001-24099`. These ports listen inside HaRP, and are never published as Docker API ports on either host.
+
+Allow inbound TCP to the selected FRP port on the HaRP host only from the remote engine hosts and the hosts running their ExApps. On a NAT router, forward that TCP port to `APPAPI_FRP_BIND_ADDRESS` on the Docker host. Allow the corresponding outbound TCP connection from those hosts. Keep HaRP's HTTP port `8780` private; Nextcloud and the HTTP reverse proxy reach it through the `appapi` network. Keep TLS enabled; the overlay sets `HP_FRP_DISABLE_TLS=false`.
+
+Register the daemon with the local-engine fields above, changing **Docker engine port** to `24001` and **FRP address** to the hostname and public port reachable from the remote ExApps, for example `harp.example.com:8782`. The daemon's HTTP host remains `appapi-harp:8780`. The selected Docker network belongs to the remote engine. Verify it there and create it if absent. Run “Check connection” and “Test Deploy”, verify that the test container is initialized on that engine, then remove the test app and verify that its container disappears. Retain `harp-certs` and the client certificates across upgrades.
+
+If no external apps are needed, leave the profile off. AppAPI can also be disabled in the app management page; this removes its deploy-daemon notice and prevents external app installation.
 
 
 ## Docker Compose Setup
 
-We will have the following network setup:
+The services, networks and volumes of `docker-compose.yml` are drawn in [ARCHITECTURE.md](ARCHITECTURE.md), section 7.2; [Network Topology](#network-topology) below lists which service reaches which.
 
-```mermaid
-flowchart LR
-  browser["Browser\nhttp://localhost:8824"]
-    nginx["nextcloud-nginx"]
-    php["nextcloud-php-fpm"]
-  collabora["collabora"]
-    db["nextcloud-db"]
-  smtp["smtp-relay"]
-    data["nc-data"]
-    config["nc-config"]
-    apps["nc-apps"]
-    sql["nc-dbdata"]
-    sec1["nextcloud_db_password"]
-    sec2["nextcloud_admin_password"]
-
-    browser --> nginx
-    nginx -->|FastCGI| php
-    browser -->|same-origin /browser /cool| nginx
-    nginx -->|reverse proxy| collabora
-    php -->|SQL| db
-    php -->|SMTP| smtp
-    php -->|WOPI config/callback| collabora
-
-    data --- php
-    config --- php
-    apps --- php
-    sql --- db
-
-    data ---|update access rights at startup| access-fix
-    config ---|update access rights at startup| access-fix
-    apps ---|update access rights at startup| access-fix
-
-    sec1 --- php
-    sec1 --- db
-    sec2 --- php
-
-    subgraph php-net ["Encrypted Network\nphp-network"]
-      nginx
-      php
-    end
-
-    subgraph db-net ["Encrypted Network\ndb-network"]
-      php
-      db
-    end
-
-    subgraph collab-net ["Encrypted Network\ncollabora-network"]
-      nginx
-      php
-      collabora
-    end
-
-    subgraph smtp-net ["Encrypted Network\nsmtp-network"]
-      php
-      smtp
-    end
-
-    subgraph volumes ["Persistent Storage Volumes"]
-      data
-      config
-      apps
-      sql
-    end
-
-    subgraph secrets ["Docker Secrets (encrypted)"]
-      sec1
-      sec2
-    end
-```
-
-Generate passwords into `.env` (once) and start:
+Copy `.env.sample` to `.env` for a new installation and run `chmod 600 .env` before entering credentials. Retain an existing `.env`, and set the database/admin passwords and both Talk secrets. Generate each value separately with `openssl rand -hex 32`. Public installations also set the hostnames and addresses described under [Talk backend](#talk-backend).
 
 ```sh
-printf "NEXTCLOUD_DB_PASSWORD=%s\nNEXTCLOUD_ADMIN_PASSWORD=%s\n" \
-  "$(pwgen -sy 40 1)" "$(pwgen -sy 40 1)" > .env
-docker compose up
+npm run build
+docker compose up -d
 ```
 
-Then open Nextcloud at `http://localhost:8824`.
-
-Complete and secure `docker-compose.yml`:
-
-```yaml
-services:
-  nextcloud-nginx:
-    image: mwaeckerlin/nextcloud:nginx-v1.1.15
-    environment:
-      WEBROOT:
-      MAX_INPUT_TIME: 3600
-    ports:
-      - "8824:8080"
-    volumes:
-      - nc-apps:/app/custom_apps:ro
-    depends_on:
-      nextcloud-php-fpm:
-        condition: service_healthy
-    networks:
-      - php-network
-      - collabora-network
-
-  nextcloud-php-fpm:
-    image: mwaeckerlin/nextcloud:php-fpm-v1.1.15
-    environment:
-      HOST: localhost:8824
-      PROTOCOL: http
-      WEBROOT:
-      ADMIN_USER: admin
-      UPLOAD_MAX_FILESIZE: 8G
-      MAX_INPUT_TIME: 3600
-      MEMORY_LIMIT: 1000M
-      MYSQL_HOST: nextcloud-db
-      MYSQL_USER: nextcloud
-      MYSQL_DATABASE: nextcloud
-    secrets:
-      - nextcloud_db_password
-      - nextcloud_admin_password
-    volumes:
-      - nc-data:/app/data
-      - nc-config:/app/config
-      - nc-apps:/app/custom_apps
-      - ./php-fpm/custom.config.php:/app/config/custom.config.php:ro
-    networks:
-      - php-network
-      - db-network
-      - smtp-network
-      - collabora-network
-
-  smtp-relay:
-    image: mwaeckerlin/smtp-relay
-    networks:
-      - smtp-network
-
-  collabora:
-    image: collabora/code
-    environment:
-      server_name: localhost:8824
-      domain: nextcloud-nginx|localhost
-      aliasgroup1: http://nextcloud-nginx:8080,http://localhost:8824
-      extra_params: --o:ssl.enable=false --o:ssl.termination=false
-    cap_add:
-      - MKNOD
-    networks:
-      - collabora-network
-
-  nextcloud-db:
-    image: mariadb:11.8
-    command: --innodb-log-file-size=256M
-    environment:
-      MYSQL_DATABASE: nextcloud
-      MYSQL_USER: nextcloud
-      MYSQL_PASSWORD_FILE: /run/secrets/nextcloud_db_password
-      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
-    secrets:
-      - nextcloud_db_password
-    volumes:
-      - nc-dbdata:/var/lib/mysql
-    networks:
-      - db-network
-
-  access-fix:
-    image: mwaeckerlin/allow-write-access
-    volumes:
-      - nc-data:/app/data
-      - nc-config:/app/config
-      - nc-apps:/app/custom_apps
-
-secrets:
-  nextcloud_db_password:
-    environment: NEXTCLOUD_DB_PASSWORD
-  nextcloud_admin_password:
-    environment: NEXTCLOUD_ADMIN_PASSWORD
-
-volumes:
-  nc-data:
-  nc-config:
-  nc-apps:
-  nc-dbdata:
-
-networks:
-  php-network:
-    driver_opts:
-      encrypted: "1"
-  db-network:
-    driver_opts:
-      encrypted: "1"
-  smtp-network:
-    driver_opts:
-      encrypted: "1"
-  collabora-network:
-    driver_opts:
-      encrypted: "1"
-```
+The local HTTP endpoint is `http://localhost:8824`. [example/docker-compose.yml](example/docker-compose.yml) runs the published images behind Traefik with HTTPS. Its [.env.sample](example/.env.sample) lists the deployment settings. Both stacks include Redis, Client Push, signaling, NATS, Janus and TURN. HaRP is an explicit opt-in.
 
 Security note: the browser should normally reach Collabora only through `nextcloud-nginx` on the same origin. Publishing an extra host port for the `collabora` service is useful for debugging, but unnecessary for normal operation and should be avoided in hardened deployments.
 
 Webroot note: if Nextcloud is published below a subpath such as `/nextcloud`, set `WEBROOT=/nextcloud` on both `nextcloud-nginx` and `nextcloud-php-fpm`. The browser entrypoint then becomes, for example, `http://localhost:8824/nextcloud`.
 
 Service roles:
-- [mwaeckerlin/nextcloud:nginx]: HTTP endpoint; forwards PHP requests to [mwaeckerlin/nextcloud:php-fpm] via `PHP_FPM_HOST`/`PHP_FPM_PORT`; serves Nextcloud static assets directly; all `.php` files are empty stubs. It leaves out the source maps (`*.map`), which only the developer tools of a browser request, and `core/skeleton`, the sample files `php-fpm` copies into the folder of a new user.
-- [mwaeckerlin/nextcloud:php-fpm]: runs Nextcloud/PHP-FPM; performs headless installation on the first request via `autoconfig.php`; reads runtime config from `custom.config.php` at every request; applies office defaults via `office-bootstrap.php`. It leaves out the source maps and keeps JavaScript and CSS as empty files, because PHP only checks that they exist and the browser gets them from `nginx`; see [Integrity check](#integrity-check).
+- [mwaeckerlin/nextcloud:nginx]: HTTP endpoint; forwards PHP requests to [mwaeckerlin/nextcloud:php-fpm] via `PHP_FPM_HOST`/`PHP_FPM_PORT`; serves Nextcloud static assets directly; shipped `.php` files are empty stubs. It keeps the setup-check source map, omits other source maps and leaves out `core/skeleton`, the sample files `php-fpm` copies into the folder of a new user. The shared custom-apps volume contains the installed apps' original files.
+- [mwaeckerlin/nextcloud:php-fpm]: runs Nextcloud/PHP-FPM; installs Nextcloud through the bootstrap CLI, with `autoconfig.php` as the first-request fallback; reads runtime config from `custom.config.php` at every request; applies office defaults via `office-bootstrap.php`. It keeps the setup-check source map and omits other source maps. JavaScript and CSS remain as empty files because PHP checks their existence and the browser gets them from `nginx`; see [Integrity check](#integrity-check).
 - `collabora`: office backend reachable internally by NGINX and PHP-FPM; browser traffic should be proxied through NGINX.
-- `nextcloud-db`: MariaDB database; reachable only from `nextcloud-php-fpm`.
+- `notify-push`: the push server of [Client Push](#client-push); reaches the database, Redis and `nextcloud-nginx`.
+- `redis`: file locking, shared cache and the messages of the push server; reachable only from `nextcloud-php-fpm` and `notify-push`.
+- `signaling` and `nats`: signaling requests and messages for Talk.
+- `janus`: forwards audio and video between Talk participants.
+- `coturn`: relays media when a direct ICE connection is unavailable.
+- `appapi-harp`, optional: deploys and proxies external apps.
+- `nextcloud-db`: MariaDB database; reachable only from `nextcloud-php-fpm` and `notify-push`.
 - `smtp-relay`: mail relay reachable only from `nextcloud-php-fpm`.
 - `access-fix`: one-time chown on the shared volumes. FYI: `${ALLOW_USER}` is provided by `mwaeckerlin/allow-write-access` and resolves to the proper chown command for the runtime user.
 
 
 ## Network Topology
 
-In the best setup, four distinct networks are used, each encrypted and locked down to the minimum required participants:
+The services use separate networks. Docker Compose creates bridge networks on one host; their traffic is unencrypted unless the application protocol provides encryption. The configured `encrypted` option takes effect on an [overlay network in Docker Swarm](https://docs.docker.com/engine/network/drivers/overlay/#encrypt-traffic-on-an-overlay-network), where the deployment must also select the `overlay` driver. Each network below connects the services that communicate with each other:
 
-- `php-network`: only [mwaeckerlin/nextcloud:nginx] ↔ [mwaeckerlin/nextcloud:php-fpm].
-- `db-network`: only [mwaeckerlin/nextcloud:php-fpm] ↔ `nextcloud-db`.
-- `smtp-network`: only [mwaeckerlin/nextcloud:php-fpm] ↔ `smtp-relay`.
-- `collabora-network`: [mwaeckerlin/nextcloud:nginx] ↔ [mwaeckerlin/nextcloud:php-fpm] ↔ `collabora`.
+- `nxinx-php`: only `nextcloud-nginx` ↔ `nextcloud-php-fpm`.
+- `php-db`: `nextcloud-php-fpm` and `notify-push` ↔ `nextcloud-db`.
+- `php-smtp`: only `nextcloud-php-fpm` ↔ `smtp-relay`.
+- `nginx-collabora`: only `nextcloud-nginx` ↔ `collabora`.
+- `php-collabora`: only `nextcloud-php-fpm` ↔ `collabora`.
+- `php-redis`: `nextcloud-php-fpm` and `notify-push` ↔ `redis`.
+- `nginx-push`: only `nextcloud-nginx` ↔ `notify-push`.
+- `nginx-signaling`: `nextcloud-nginx` and `signaling`, including signaling callbacks to Nextcloud.
+- `signaling-nats`: `signaling` and `nats`.
+- `signaling-janus`: `signaling` and the Janus WebSocket API.
+- `talk-media`: `janus` and `coturn`.
+- `appapi`, with the optional overlay: NGINX, PHP-FPM and HaRP. Local ExApps join the same network; remote ExApps use their engine's network and reach HaRP through FRP.
 - No direct DB access from NGINX nor from outside; no direct PHP access from outside.
 - For hardened deployments, no direct browser-facing port is needed on `collabora`; only NGINX should be published.
 
@@ -566,23 +538,31 @@ Some Nextcloud apps ship a realtime backend that needs WebSocket support (e.g. p
 `mwaeckerlin/nextcloud:nginx` ships with a generic, same-origin WebSocket reverse proxy convention so that apps installed from the Nextcloud app store (or via `docker compose`) work **out of the box, without editing any NGINX configuration**:
 
 1. **Service naming**: the app's WebSocket backend runs as a `docker-compose` service named **`<appid>-ws`** on internal port **`3001`**.
-2. **Network**: the service is attached to the same Docker network as `nextcloud-nginx` (Docker's embedded DNS at `127.0.0.11` resolves the name at request time).
+2. **Network**: the operator creates a network that the service shares with `nextcloud-nginx`; `docker-compose.yml` has none for it. Docker's embedded DNS at `127.0.0.11` resolves the name at request time.
 3. **Public URL**: clients connect to **`ws(s)://<host>[<WEBROOT>]/ws/<appid>/<path>`**.
 
 NGINX strips `/ws/<appid>` and proxies `<path>` (and the query string) through to `http://<appid>-ws:3001/<path>` with the standard `Upgrade`/`Connection` headers and a 10-hour idle timeout. Because the WebSocket is served from the same origin as Nextcloud itself, the default `Content-Security-Policy: connect-src 'self'` allows it automatically — no CSP overrides needed.
 
 ### Realtime backend example
 
-`docker-compose.yml` fragment shipped by the app:
+A compose file of the operator beside `docker-compose.yml`, here `myapp.yml`, started with `docker compose -f docker-compose.yml -f myapp.yml up`. It creates the network `myapp-realtime`, which exists only in this file, and adds `nextcloud-nginx` to it:
 
 ```yaml
 services:
+  nextcloud-nginx:
+    networks:
+      - myapp-realtime
   myapp-ws:
     image: my-org/myapp-realtime:latest
     environment:
       PORT: 3001
     networks:
-      - nextcloud-nginx-network    # same network as nextcloud-nginx
+      - myapp-realtime
+
+networks:
+  myapp-realtime:
+    driver_opts:
+      encrypted: "1"
 ```
 
 That's all the admin has to do. Frontend code uses:
@@ -611,46 +591,33 @@ location ^~ /push {
 ```
 
 
-## Build and Development
+## Development
 
-The images are available directly from Docker Hub, there is no need to build. But if you want to build them:
+`npm run build` builds the HTTP, PHP-FPM, push, signaling, Janus, TURN and optional HaRP images. It updates the published-image examples first. `npm start` starts the standard stack and `npm stop` stops it. The optional AppAPI command is documented under [AppAPI](#appapi).
 
-1. Clone: `git clone <url> && cd nextcloud`
-2. Build the images: `docker compose build`
-3. Initialize Swarm if not already done: `docker swarm init`
-4. Create secrets: `docker secret create nextcloud_db_password - <<<$(pwgen -sy 40 1)` and `docker secret create nextcloud_admin_password - <<<$(pwgen -sy 40 1)`
-5. Deploy: `docker stack deploy -c docker-compose.yml nextcloud`
-6. Stop and tear down: `docker stack rm nextcloud`
+The project build uses Compose `build --pull` to check the upstream base images and records the executed command with the resulting source and image identities. Runtime preparation also uses `--pull` when building the browser and private VM from upstream bases. The media and observer images use the current locally built browser and HaRP images. Existing layers and unchanged recorded counterparts remain reusable.
 
-After deployment you may connect to Nextcloud at: http://localhost:8824
+The private AppAPI test VM builds its initramfs with the Ext4 and VirtIO modules from the matching netboot module tree. Its build checks the kernel boot-header version against that tree before invoking Alpine's `mkinitfs`. The outer VM container retains its non-root user, read-only filesystem and restricted permissions.
 
-For local development without Swarm, replace the `external: true` secrets with `file:` pointing to local plaintext files (keep those outside version control):
+The publication workflow runs the project build to record its actual source and image identities, pulls `curlimages/curl:latest` and `python:latest`, prepares the four test images, and then runs the full `npm test` regression. Preparation, tests and cleanup use `.test-results/ci.json` to identify the same isolated runtime. Cleanup also runs after a failed step and preserves the original failure; a cleanup failure prevents publication. A failed preparation prevents testing with incomplete inputs. The shared workflow's preceding Compose build supplies cached layers to the project build.
 
-```yaml
-secrets:
-  nextcloud_db_password:
-    file: ./dev-secrets/nextcloud_db_password
-  nextcloud_admin_password:
-    file: ./dev-secrets/nextcloud_admin_password
-```
+`npm run sync:examples` reads the version from `package.json` and the branch or tag from Git. It updates every Nextcloud component in the example compose files. `new` and `master` use `<component>-vX.Y.Z`; `new-XX`, `ncXX` and `ncXX-vX.Y.Z` use `<component>-ncXX-vX.Y.Z`. A detached checkout uses its proven CI reference, exact tag or unambiguous Nextcloud reference; a development branch derives its line from `SOURCE_FILE` in the PHP Dockerfile. The npm version lifecycle, build and deployment call the same updater, and `create-branches.sh` calls it after selecting each version branch. The version lifecycle stages only changed own examples so they enter the same version commit; `--no-git-tag-version` retains them as working-tree changes. `python3 scripts/sync-example-images.py --check` verifies the examples without writing them. Concurrent updater calls share a directory lock, and a detected input change aborts before replacing that input.
 
-Or (since Docker Compose 2.24) read directly from environment variables — no file, no Swarm needed:
-
-```yaml
-secrets:
-  nextcloud_db_password:
-    environment: NEXTCLOUD_DB_PASSWORD
-  nextcloud_admin_password:
-    environment: NEXTCLOUD_ADMIN_PASSWORD
-```
-
-Then start with:
+Prepare the current general test clients before the complete regression:
 
 ```sh
-NEXTCLOUD_DB_PASSWORD=$(pwgen -sy 40 1) \
-NEXTCLOUD_ADMIN_PASSWORD=$(pwgen -sy 40 1) \
-docker compose up
+npm run build
+docker pull curlimages/curl:latest
+docker pull python:latest
+npm run test:runtime:prepare -- --journal .test-results/full-backend.json
+npm test -- --journal .test-results/full-backend.json
 ```
+
+The [test register](TESTS.md) describes product builds, inventory listing, case ranges, dependency expansion, checkpoints and resume. Runtime preparation reuses unchanged images and tracks the current components while retaining earlier test results. Workflow fixtures remain inside the project or session scratchpad; the runner and direct branch reader reject protected settings and private key files before reading them, including symbolic links to them. The general HTTP and WebSocket probes use the latest Curl and Python images. The explicitly historical MySQL 8.4 fixture tests migration from its real `mysql_native_password` mechanism and retains that version as its test input.
+
+The external-app tests run the real TestDeploy against an isolated Docker Engine. They follow the installed AppAPI client's modern HaRP or earlier BasicAuth interface and check the initialized app, callback and removal. A second deployment changes the callback address while retaining the same guest and observer and requires confirmation of the new address. The compatibility adapter belongs to the test fixture; the optional deployment profile above requires Nextcloud 32 or later.
+
+The standard files target Docker Compose. A Swarm deployment needs its production configuration with external secrets and without Compose-only `build`, `extends`, `profiles` or environment-backed secret definitions. Preserve the four required secret names and the same service networks and volumes.
 
 ## Tags and Branches
 
@@ -658,25 +625,27 @@ Every tag is built from a branch of this repository:
 
 | Tag | Branch | Content |
 |-----|--------|---------|
-| `nginx`, `php-fpm`, `notify-push` | `new` | the current Nextcloud release |
-| `nginx-ncNN`, `php-fpm-ncNN`, `notify-push-ncNN` | `new-NN` | Nextcloud major version `NN` |
+| `<component>` | `new` | Current release; components: `nginx`, `php-fpm`, `notify-push`, `signaling`, `janus`, `coturn`, `appapi-harp` |
+| `<component>-ncNN` | `new-NN` | The same components with Nextcloud major version `NN` |
 | `latest` | `master` | legacy: single Apache image |
 | `NN` | `NN` | legacy: single Apache image with Nextcloud major version `NN` |
 
-Each of these tags is also published with the day of the build and with the version of `package.json`, which always carries a leading `v`. Branch `new-35` with version 1.1.15 publishes:
+Each of these tags is also published with the day of the build and with the version of `package.json`, which always carries a leading `v`. Branch `new-35` with version 1.1.27 publishes:
 
 | Tag | Content |
 | --- | --- |
 | `nginx-nc35` | the last build of Nextcloud 35 |
 | `nginx-nc35-20261026` | the build of that day |
-| `nginx-nc35-v1.1.15` | version 1.1.15 of these images with Nextcloud 35 |
-| `nginx-nc35-v1.1.15-20261026` | that version, built that day |
+| `nginx-nc35-v1.1.27` | version 1.1.27 of these images with Nextcloud 35 |
+| `nginx-nc35-v1.1.27-20261026` | that version, built that day |
 
-Branch `new` publishes the same without `ncNN`: `nginx`, `nginx-20261026`, `nginx-v1.1.15` and `nginx-v1.1.15-20261026`; `master` publishes `latest`, `20261026`, `v1.0.1` and `v1.0.1-20261026`. A rebuild of the same version therefore stays addressable by its date. The names without `nc` that the branches carried before, `nginx-30` to `nginx-35`, `php-fpm-30` to `php-fpm-35` and `notify-push-30` to `notify-push-35`, are an alias of the same line: branch `new-35` publishes the image of `php-fpm-nc35` as `php-fpm-35` too, with the date and the version, so an installation that still pulls the old name gets every rebuild and every fix.
+Branch `new` publishes the same without `ncNN`: `nginx`, `nginx-20261026`, `nginx-v1.1.27` and `nginx-v1.1.27-20261026`. Branch `master` publishes `latest`, `<date>`, `vX.Y.Z` and `vX.Y.Z-<date>`, using the version of its own `package.json`. A rebuild of the same version therefore stays addressable by its date. The names without `nc` that the branches carried before, `nginx-30` to `nginx-35`, `php-fpm-30` to `php-fpm-35` and `notify-push-30` to `notify-push-35`, are an alias of the same line: branch `new-35` publishes the image of `php-fpm-nc35` as `php-fpm-35` too, with the date and the version, so an installation that still pulls the old name gets every rebuild and every fix.
 
 An installation upgrades one Nextcloud major version at a time, so a deployment pins `nginx-ncNN` and `php-fpm-ncNN`, or `nginx-ncNN-vX.Y.Z` for a fixed version, and steps through the major versions. The test of every version branch checks that its `php-fpm` image carries exactly Nextcloud `NN`.
 
-The GitHub workflow `.github/workflows/docker.yml` builds, tests and publishes the images for amd64 and arm64, on every push to a live branch, and in the hourly check when a parent image or a download changed or the image is a week old. It calls the shared workflow of [mwaeckerlin/scratch](https://github.com/mwaeckerlin/scratch#publishing-on-docker-hub), which also describes the secret `DOCKERHUB_TOKEN` it needs. The same file stands on every live branch: `new`, `new-30` to `new-35`, `master` and `13` to `35`. A push to `new` also rebuilds every Nextcloud major version: once the images of `new` are published, the workflow runs `create-branches.sh` on the pushed commit, which creates `new-30` to `new-35` from it with their `SOURCE_FILE` and pushes them, and builds each of them, so `nginx-nc30-v1.1.17` to `nginx-nc35-v1.1.17` carry the same version as `nginx-v1.1.17`. Run by hand, `create-branches.sh` creates the version branches from `origin/new`.
+The current-release image test reads the shipped major version from `/app/version.php` and requires `create-branches.sh` to generate at least that version and its two predecessors. The existing range remains available, so older installations retain their upgrade path.
+
+The GitHub workflow `.github/workflows/docker.yml` builds, tests and publishes the images for amd64 and arm64, on every push to a live branch, and in the hourly check when a parent image or a download changed or the image is a week old. It calls the shared workflow of [mwaeckerlin/scratch](https://github.com/mwaeckerlin/scratch#publishing-on-docker-hub), which also describes the secret `DOCKERHUB_TOKEN` it needs. The same file stands on every live branch: `new`, `new-30` to `new-35`, `master` and `13` to `35`. A push to `new` also rebuilds every Nextcloud major version: once the images of `new` are published, the workflow runs `create-branches.sh` on the pushed commit, which creates `new-30` to `new-35` from it with their `SOURCE_FILE` and pushes them, and builds each of them, so `nginx-nc30-v1.1.27` to `nginx-nc35-v1.1.27` carry the same version as `nginx-v1.1.27`. Run by hand, `create-branches.sh` creates the version branches from `origin/new`.
 
 Nextcloud 30 refuses PHP 8.4 and newer, Nextcloud 31 and 32 refuse PHP 8.5, so `create-branches.sh` sets `PHP_FPM_IMAGE` in `php-fpm/Dockerfile` to `mwaeckerlin/php-fpm:8.3` on `new-30` and to `mwaeckerlin/php-fpm:8.4` on `new-31` and `new-32`; every other branch builds on `mwaeckerlin/php-fpm` with the current PHP. The old names `php-fpm-30` to `php-fpm-32` carried PHP 8.5, in which Nextcloud 30 to 32 never started; as aliases of `new-30` to `new-32` they now carry the same PHP 8.3 and 8.4 as `php-fpm-nc30` to `php-fpm-nc32`.
 
@@ -684,7 +653,7 @@ Nextcloud 30 refuses PHP 8.4 and newer, Nextcloud 31 and 32 refuse PHP 8.5, so `
 
 `latest` and the numbered tags are the former single image: Apache, PHP and Nextcloud in one container, built from `master` on `mwaeckerlin/ubuntu-base`. It is still built so that existing installations keep receiving updates.
 
-Its Ubuntu release is pinned in `ARG VERSION` of the `master` `Dockerfile`: `jammy` for Nextcloud 30 and older, `noble` from 31. Nextcloud 13 to 23 refuse every PHP above 8.0, so their tags carry the patched PHP 8.1 of `jammy` and Nextcloud does not start in them; `24` is the first tag in which it starts. `mwaeckerlin/ubuntu-base:latest` is Ubuntu 26.04, and its `tar` failed on the former Docker Hub build servers (kernel 5.4, Docker 20.10) with `Cannot mkdir: Function not implemented` while unpacking Nextcloud. `noble` and `jammy` exist for amd64 only, so the legacy image is built for amd64 only. Its `README.md` on `master` describes its variables, among them `MAX_REQUEST_WORKERS`, which bounds the Apache workers and with them the database connections.
+Its Ubuntu release is pinned in `ARG VERSION` of the `master` `Dockerfile`: `jammy` for Nextcloud 30 and older, `noble` from 31. Nextcloud 13 to 23 refuse every PHP above 8.0, so their tags carry the patched PHP 8.1 of `jammy` and Nextcloud does not start in them; `24` is the first tag in which it starts. `mwaeckerlin/ubuntu-base:latest` is Ubuntu 26.04, and its `tar` failed on the former Docker Hub build servers (kernel 5.4, Docker 20.10) with `Cannot mkdir: Function not implemented` while unpacking Nextcloud. `noble` and `jammy` exist for amd64 and arm64, and so does every tag of the legacy image. Its `README.md` on `master` describes its variables, among them `MAX_REQUEST_WORKERS`, which bounds the Apache workers and with them the database connections.
 
 ## Issues with Collabora Office Integration
 
@@ -733,7 +702,7 @@ The integration remains reproducible with fresh volumes if the following points 
 
 1. The Dockerfile includes office defaults (`OFFICE_WOPI_URL`, `OFFICE_PUBLIC_WOPI_URL`, `OFFICE_CALLBACK_URL`) and the bootstrap entrypoint. Public and callback URLs are intentionally empty by default and auto-generated from `HOST`, `PROTOCOL` and `WEBROOT`.
 2. `office-bootstrap.php` installs/enables `richdocuments` and sets required app values via `occ`. It disables ONLYOFFICE where an earlier installation enabled it: both apps claim the same file types, and Collabora is the office of this stack.
-3. `custom.config.php` is always loaded (either from the image or as a bind mount, as in this Compose file).
+3. `custom.config.php` is always loaded: every start copies the version of the image into the `config` volume.
 4. With an empty `config` volume, `autoconfig.php` is provided automatically and first-time setup runs headless.
 
 This ensures behavior is not dependent on old volume state.

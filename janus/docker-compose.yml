@@ -1,0 +1,4 @@
+services:
+  janus:
+    build: .
+    image: mwaeckerlin/nextcloud:janus

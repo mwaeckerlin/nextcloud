@@ -24,13 +24,11 @@ git pull --ff-only origin "$BASE_BRANCH"
 for version in "${VERSIONS[@]}"; do
     branch="new-$version"
     source_file="latest-${version}.tar.bz2"
-    # Nextcloud 30 refuses PHP 8.4 and newer, 31 and 32 refuse PHP 8.5; Nextcloud
-    # 30 and 31 warn about a MariaDB newer than 11.4 in the admin overview
+    # Nextcloud 30 refuses PHP 8.4 and newer; 31 and 32 refuse PHP 8.5.
     php_fpm_image=""
-    mariadb=""
     case "$version" in
-        30) php_fpm_image="mwaeckerlin/php-fpm:8.3"; mariadb="mariadb:11.4" ;;
-        31) php_fpm_image="mwaeckerlin/php-fpm:8.4"; mariadb="mariadb:11.4" ;;
+        30) php_fpm_image="mwaeckerlin/php-fpm:8.3" ;;
+        31) php_fpm_image="mwaeckerlin/php-fpm:8.4" ;;
         32) php_fpm_image="mwaeckerlin/php-fpm:8.4" ;;
     esac
 
@@ -41,9 +39,7 @@ for version in "${VERSIONS[@]}"; do
     if [[ -n "$php_fpm_image" ]]; then
         sed -Ei "s|^ARG PHP_FPM_IMAGE=.*$|ARG PHP_FPM_IMAGE=\"${php_fpm_image}\"|" php-fpm/Dockerfile
     fi
-    if [[ -n "$mariadb" ]]; then
-        sed -Ei "s|^(    image: )mariadb:.*$|\1${mariadb}|" docker-compose.yml example/docker-compose.yml
-    fi
+    python3 scripts/sync-example-images.py --branch "$branch" --stage
 
     date > rebuilt
 

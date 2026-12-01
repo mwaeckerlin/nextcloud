@@ -1,0 +1,4 @@
+services:
+  appapi-harp:
+    build: .
+    image: mwaeckerlin/nextcloud:appapi-harp

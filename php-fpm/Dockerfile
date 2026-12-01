@@ -28,6 +28,8 @@ RUN mkdir -p /legacy/var/www && ln -s /app /legacy/var/www/nextcloud
 FROM ${PHP_FPM_IMAGE} AS sign
 USER 0
 COPY --from=build /app /app
+COPY patch-appapi.php /usr/local/bin/patch-appapi.php
+RUN ["/usr/bin/php", "/usr/local/bin/patch-appapi.php", "/app"]
 COPY sign-release.php /usr/local/bin/sign-release.php
 RUN ["/usr/bin/php", "/usr/local/bin/sign-release.php", "/app"]
 

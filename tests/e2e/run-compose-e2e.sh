@@ -19,15 +19,25 @@
 
 set -euo pipefail
 
+if [[ "${1:-}" != --internal-run ]]; then
+  TEST_DIRECTORY="${BASH_SOURCE[0]%/*}"
+  exec python3 "${TEST_DIRECTORY%/*}/regression.py" --suite e2e "$@"
+fi
+shift
+
 cd "$(dirname "$0")/../.."
 
-COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-mwaeckerlin_nextcloud_e2e}"
+COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-mwaeckerlin_nextcloud_e2e_$$}"
 export COMPOSE_PROJECT_NAME
+export NEXTCLOUD_TEST_OWNER="${PACTA_LOCK_HOLDER_MACHINE:-${NEXTCLOUD_TEST_OWNER}}"
+export APPAPI_NETWORK="${COMPOSE_PROJECT_NAME}_appapi"
 # the stack plus an SMTP server with login for the mail tests and a browser
 # for the office test
-export COMPOSE_FILE=docker-compose.yml:docker-compose.talk.yml:tests/e2e/docker-compose.mail.yml:tests/e2e/docker-compose.office.yml
+export COMPOSE_FILE=docker-compose.yml:tests/e2e/docker-compose.mail.yml:tests/e2e/docker-compose.office.yml
+export COMPOSE_DISABLE_ENV_FILE=1
 
-NEXTCLOUD_HTTP_PORT="${NEXTCLOUD_HTTP_PORT:-8824}"
+NEXTCLOUD_HTTP_PORT="${NEXTCLOUD_TEST_HTTP_PORT:-8824}"
+export NEXTCLOUD_HTTP_PORT
 HOST_VALUE="${HOST:-localhost:${NEXTCLOUD_HTTP_PORT}}"
 PROTOCOL_VALUE="${PROTOCOL:-http}"
 export HOST="$HOST_VALUE"
@@ -43,15 +53,16 @@ export LOG_MAX_SIZE=256K
 # not the host; a browser uses <public URL>/push
 export NOTIFY_PUSH_ENDPOINT=http://nextcloud-nginx:8080/push
 
-if [[ ! -f .env ]]; then
-  cp .env.sample .env
-  CLEANUP_ENV=1
-else
-  CLEANUP_ENV=0
-fi
-
-# shellcheck disable=SC1091
-set -a; . ./.env; set +a
+FIXTURE_ENV=$(mktemp "${NEXTCLOUD_E2E_FIXTURE}/render-XXXXXXXXXX.env")
+cp .env.sample "$FIXTURE_ENV"
+export COMPOSE_ENV_FILES="$FIXTURE_ENV"
+# The sample contains synthetic local test settings; a live .env stays untouched.
+# shellcheck disable=SC1090
+set -a; . "$FIXTURE_ENV"; set +a
+export APPAPI_NETWORK="${COMPOSE_PROJECT_NAME}_appapi"
+export NEXTCLOUD_BIND_ADDRESS="${NEXTCLOUD_TEST_GATEWAY}"
+export TURN_HOST="${NEXTCLOUD_TEST_GATEWAY}"
+export TURN_PORT="${NEXTCLOUD_TEST_TURN_PORT}"
 
 ADMIN_USER="${ADMIN_USER:-admin}"
 ADMIN_PASS="${NEXTCLOUD_ADMIN_PASSWORD:?NEXTCLOUD_ADMIN_PASSWORD missing}"
@@ -59,9 +70,16 @@ ADMIN_PASS="${NEXTCLOUD_ADMIN_PASSWORD:?NEXTCLOUD_ADMIN_PASSWORD missing}"
 # the Talk high-performance backend of docker-compose.talk.yml, with the
 # configuration of the signaling server the README shows; the address is the
 # internal one for the same reason as above
-export TALK_SIGNALING_URL=http://nextcloud-nginx:8080/standalone-signaling
+export TALK_SIGNALING_URL="${PROTOCOL_VALUE}://${HOST_VALUE}${WEBROOT:+/${WEBROOT#/}}/standalone-signaling"
 NEXTCLOUD_SIGNALING_SECRET=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 export NEXTCLOUD_SIGNALING_SECRET
+NEXTCLOUD_TURN_SECRET=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+export NEXTCLOUD_TURN_SECRET
+export TALK_BIND_ADDRESS="${NEXTCLOUD_TEST_GATEWAY}"
+export JANUS_RTP_MIN_PORT="${NEXTCLOUD_TEST_JANUS_MIN}"
+export JANUS_RTP_MAX_PORT="${NEXTCLOUD_TEST_JANUS_MAX}"
+export TURN_MIN_PORT="${NEXTCLOUD_TEST_RELAY_MIN}"
+export TURN_MAX_PORT="${NEXTCLOUD_TEST_RELAY_MAX}"
 TALK_SIGNALING_CONFIG="[http]
 listen = 0.0.0.0:8080
 
@@ -85,24 +103,34 @@ secret = ${NEXTCLOUD_SIGNALING_SECRET}
 url = nats://nats:4222
 
 [mcu]
-type =
+type = janus
+url = ws://janus:8188
 "
 export TALK_SIGNALING_CONFIG
 
 cleanup() {
   echo "[E2E] Tearing down stack"
-  docker compose down --volumes --remove-orphans >/dev/null 2>&1 || true
-  if [[ "$CLEANUP_ENV" == "1" ]]; then
-    rm -f .env
-  fi
+  python3 tests/owned_compose.py verify
+  docker compose down --volumes --remove-orphans
+  rm -f "$FIXTURE_ENV"
 }
 trap cleanup EXIT
 
 fail() { echo "E2E ERROR: $*" >&2; exit 1; }
 
+nc_curl() {
+  curl --silent --show-error --max-time 20 "$@"
+}
+
 # --- Bring the stack up -------------------------------------------------
 echo "[E2E] Building and starting stack"
-docker compose up -d --build --force-recreate --remove-orphans >/dev/null
+OWNER_OVERLAY="${NEXTCLOUD_E2E_FIXTURE}/owner.json"
+python3 tests/owned_compose.py prepare "$OWNER_OVERLAY"
+export COMPOSE_FILE="${COMPOSE_FILE}:${OWNER_OVERLAY}"
+python3 tests/owned_compose.py record-creator
+docker compose create --no-build
+python3 tests/owned_compose.py wait
+docker compose start
 
 # --- Wait until Nextcloud is installed and richdocuments is active ----
 echo "[E2E] Waiting until Nextcloud is installed"
@@ -440,16 +468,11 @@ occ() {
     | tr -d '\r'
 }
 
-# Host-side curl against Nextcloud (port is mapped to the host).
-nc_curl() {
-  curl --silent --show-error --max-time 20 "$@"
-}
-
 # curl in a temporary container attached to the internal compose network
 # 'php-collabora', so the hostname 'collabora' resolves.
 COLLAB_NET="${COMPOSE_PROJECT_NAME}_php-collabora"
 collab_curl() {
-  docker run --rm --network "$COLLAB_NET" curlimages/curl:8.10.1 \
+  python3 tests/image_docker.py run --rm --network "$COLLAB_NET" curlimages/curl:latest \
     --silent --show-error --max-time 20 "$@"
 }
 
@@ -611,22 +634,22 @@ grep -Eq "fileId=${FILE_ID}|\"fileid\":${FILE_ID}|\"fileid\":\"${FILE_ID}\"|init
 # under the address of the host, the text typed in it is saved, and WebDAV
 # delivers the saved document with that text.
 echo "[E2E] Editing the test document in Collabora in a browser"
-docker rm -f e2e-office-browser >/dev/null 2>&1 || true
-docker compose build office-browser >/dev/null
+docker rm -f ${COMPOSE_PROJECT_NAME}-office-browser >/dev/null 2>&1 || true
+python3 tests/prepare_images.py --check --only browser
 OFFICE_EXIT=0
-docker compose run --name e2e-office-browser \
+docker compose run --name ${COMPOSE_PROJECT_NAME}-office-browser \
   -e NC_URL="${PROTOCOL_VALUE}://${HOST_VALUE}${WEBROOT_PATH}" \
   -e NC_USER="${ADMIN_USER}" -e NC_PASSWORD="${ADMIN_PASS}" \
   -e FILE_ID="${FILE_ID}" -e DAV_URL="${DAV_PUBLIC_BASE}/${TEST_DOC}" \
   office-browser || OFFICE_EXIT=$?
 if [[ "$OFFICE_EXIT" != 0 ]]; then
-  docker cp e2e-office-browser:/tmp/office-failure.png "${HOST_TMP}/office-failure.png" >/dev/null 2>&1 \
+  docker cp ${COMPOSE_PROJECT_NAME}-office-browser:/tmp/office-failure.png "${HOST_TMP}/office-failure.png" >/dev/null 2>&1 \
     && echo "[E2E] screenshot of the failure: ${HOST_TMP}/office-failure.png" >&2
   docker compose logs --tail=40 nextcloud-nginx nextcloud-php-fpm >&2 || true
-  docker rm -f e2e-office-browser >/dev/null 2>&1 || true
+  docker rm -f ${COMPOSE_PROJECT_NAME}-office-browser >/dev/null 2>&1 || true
   fail "office in the browser failed"
 fi
-docker rm -f e2e-office-browser >/dev/null 2>&1 || true
+docker rm -f ${COMPOSE_PROJECT_NAME}-office-browser >/dev/null 2>&1 || true
 
 # --- The preview of an office file, which richdocuments converts in Collabora.
 # richdocuments of the Nextcloud 31 line logs a TypeError on every such
@@ -686,20 +709,20 @@ fi
 # of a Nextcloud major version past its end of life, 30 and 31 today, says so
 # from the answer of the update server of Nextcloud, which no image changes.
 echo "[E2E] Checking the administration pages in a browser"
-docker rm -f e2e-admin-browser >/dev/null 2>&1 || true
+docker rm -f ${COMPOSE_PROJECT_NAME}-admin-browser >/dev/null 2>&1 || true
 ADMIN_EXIT=0
-docker compose run --name e2e-admin-browser --entrypoint python3 \
+docker compose run --name ${COMPOSE_PROJECT_NAME}-admin-browser --entrypoint python3 \
   -e NC_URL="${PROTOCOL_VALUE}://${HOST_VALUE}${WEBROOT_PATH}" \
   -e NC_USER="${ADMIN_USER}" -e NC_PASSWORD="${ADMIN_PASS}" \
   -e ALLOWED="AppAPI|Enabling PDF scripting|do not support end-to-end encrypted calls|The version you are running is not maintained anymore${LOG_ALLOWED}" \
   office-browser /work/admin_pages_test.py || ADMIN_EXIT=$?
 if [[ "$ADMIN_EXIT" != 0 ]]; then
-  docker cp e2e-admin-browser:/tmp/admin-pages-failure.png "${HOST_TMP}/admin-pages-failure.png" >/dev/null 2>&1 \
+  docker cp ${COMPOSE_PROJECT_NAME}-admin-browser:/tmp/admin-pages-failure.png "${HOST_TMP}/admin-pages-failure.png" >/dev/null 2>&1 \
     && echo "[E2E] screenshot of the failure: ${HOST_TMP}/admin-pages-failure.png" >&2
-  docker rm -f e2e-admin-browser >/dev/null 2>&1 || true
+  docker rm -f ${COMPOSE_PROJECT_NAME}-admin-browser >/dev/null 2>&1 || true
   fail "the administration pages show warnings or errors"
 fi
-docker rm -f e2e-admin-browser >/dev/null 2>&1 || true
+docker rm -f ${COMPOSE_PROJECT_NAME}-admin-browser >/dev/null 2>&1 || true
 
 # --- WebSocket app convention: /ws/<appid>/<path> -> <appid>-ws:3001/<path>
 # A stand-in backend named e2e-ws answers plain HTTP on port 3001 in the
@@ -707,10 +730,11 @@ docker rm -f e2e-admin-browser >/dev/null 2>&1 || true
 # rest of the path and the query string through.
 echo "[E2E] Checking the WebSocket app proxy /ws/<appid>/"
 WS_NET="${COMPOSE_PROJECT_NAME}_nginx-collabora"
-docker rm -f e2e-ws >/dev/null 2>&1 || true
-trap 'docker rm -f e2e-ws >/dev/null 2>&1 || true; cleanup' EXIT
-docker run -d --rm --name e2e-ws --network "$WS_NET" --network-alias e2e-ws \
-  python:3-alpine sh -c 'mkdir -p /srv/probe && echo ws-proxy-ok > /srv/probe/answer.txt && cd /srv && python -m http.server 3001' >/dev/null
+python3 tests/image_docker.py rm -f "${COMPOSE_PROJECT_NAME}-ws" >/dev/null
+trap 'WS_EXIT=$?; WS_REMOVE_EXIT=0; python3 tests/image_docker.py rm -f "${COMPOSE_PROJECT_NAME}-ws" >/dev/null || WS_REMOVE_EXIT=$?; cleanup || WS_REMOVE_EXIT=$?; if [[ "$WS_EXIT" == 0 ]]; then WS_EXIT=$WS_REMOVE_EXIT; fi; exit "$WS_EXIT"' EXIT
+python3 tests/image_docker.py run -d --rm --name "${COMPOSE_PROJECT_NAME}-ws" --network "$WS_NET" --network-alias e2e-ws \
+  --user 65532:65532 \
+  python:latest sh -c 'mkdir -p /tmp/srv/probe && echo ws-proxy-ok > /tmp/srv/probe/answer.txt && cd /tmp/srv && python -m http.server 3001' >/dev/null
 deadline=$(( $(date +%s) + 60 ))
 while :; do
   WS_ANSWER=$(nc_curl "${PROTOCOL_VALUE}://${HOST_VALUE}${WEBROOT_PATH}/ws/e2e/probe/answer.txt?x=1" 2>/dev/null || true)
@@ -721,7 +745,7 @@ while :; do
   fi
   sleep 2
 done
-docker rm -f e2e-ws >/dev/null 2>&1 || true
+python3 tests/image_docker.py rm -f "${COMPOSE_PROJECT_NAME}-ws" >/dev/null
 
 # --- Client Push: nginx forwards /push/ to the push server, and the self-test
 # of the app notify_push passes: Nextcloud reaches the push server, the push
@@ -740,11 +764,19 @@ SELF_TEST=$(docker compose exec -T nextcloud-php-fpm php /app/occ notify_push:se
 # signaling server, nginx forwards /standalone-signaling/ to it; the setup
 # check of Talk below then reaches it.
 echo "[E2E] Checking the Talk high-performance backend"
+WEBROOT_PATH="${WEBROOT:-}"
 deadline=$(( $(date +%s) + 300 ))
 until [[ "$(docker compose exec -T nextcloud-php-fpm php /app/occ app:list --output=json --no-warnings 2>/dev/null | tr -d '\r')" == *'"spreed"'* ]]; do
   (( $(date +%s) > deadline )) && fail "the start did not install Talk (spreed)"
   sleep 5
 done
+python3 tests/owned_compose.py verify
+docker compose cp tests/e2e/talk-turn-config.php nextcloud-php-fpm:/tmp/talk-turn-config.php
+TURN_CONTRACT_RESULT=$(docker compose exec -T -e NEXTCLOUD_TURN_CONTRACT=isolated nextcloud-php-fpm php /tmp/talk-turn-config.php 2>&1) \
+  || fail "the actual TURN producer/consumer failed: ${TURN_CONTRACT_RESULT}"
+echo "$TURN_CONTRACT_RESULT"
+grep -qx 'The real Talk consumer read the managed TURN endpoint and retained STRING signaling configuration.' <<<"$TURN_CONTRACT_RESULT" \
+  || fail "the actual TURN consumer did not finish its assertions: ${TURN_CONTRACT_RESULT}"
 WELCOME=$(nc_curl "${PROTOCOL_VALUE}://${HOST_VALUE}${WEBROOT_PATH}/standalone-signaling/api/v1/welcome" 2>/dev/null || true)
 [[ "$WELCOME" == *'"nextcloud-spreed-signaling"'* ]] \
   || fail "/standalone-signaling/api/v1/welcome does not reach the signaling server (got '$WELCOME')"
@@ -770,6 +802,12 @@ ENABLED_APPS=$(docker compose exec -T nextcloud-php-fpm php /app/occ app:list --
 # or a warning fails the test, except the checks the README lists as work of
 # the administrator, because they need a service outside these images.
 echo "[E2E] Checking the setup checks of the admin overview"
+python3 tests/owned_compose.py verify
+SETUP_DB_CONTAINER=$(docker compose ps --quiet nextcloud-db)
+SETUP_DB_IMAGE=$(docker inspect --format '{{.Config.Image}}' "$SETUP_DB_CONTAINER")
+docker compose cp tests/e2e/setup-findings.php nextcloud-php-fpm:/tmp/setup-findings.php
+SETUP_DB_CONTEXT=$(docker compose exec -T nextcloud-php-fpm php /tmp/setup-findings.php capture "$SETUP_DB_IMAGE")
+echo "[E2E] Actual setup database context: $SETUP_DB_CONTEXT"
 # Allowed, as «class» or «class|text the description contains»:
 #   the AppAPI deploy daemon, which the README leaves to the administrator;
 #   HTTPS and HSTS, because this test reaches Nextcloud over plain http

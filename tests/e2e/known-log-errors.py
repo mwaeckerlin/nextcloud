@@ -88,6 +88,36 @@ def self_test():
     return 1 if failed else 0
 
 
+def build_cases(options):
+    from regression_cycle import Case
+    known = entry("fclose(): supplied resource is not a valid stream resource in file "
+                  "'/app/custom_apps/richdocuments/lib/Service/RemoteService.php' line 71")
+    foreign = entry('Something else failed', level=3)
+    other_line = entry("fclose(): supplied resource is not a valid stream resource in file "
+                       "'/app/custom_apps/richdocuments/lib/Service/RemoteService.php' line 80")
+    info = entry('a note', level=1)
+    inputs = [
+        ('known-unfixed-31', [known, known, info], 31, True, 0),
+        ('mixed-known-foreign', [known, foreign], 31, True, 1),
+        ('foreign-alone', [foreign], 31, True, 1),
+        ('known-on-32', [known], 32, True, 1),
+        ('known-after-fix', [known], 31, False, 1),
+        ('different-source-line', [other_line], 31, True, 1),
+        ('malformed-log-line', [known, '{broken'], 31, True, 1),
+        ('no-errors', [info], 31, True, 2),
+    ]
+    cases = []
+    for name, lines, major, unfixed, expected in inputs:
+        def execute(lines=lines, major=major, unfixed=unfixed, expected=expected):
+            actual, report = verdict(lines, major, unfixed)
+            if actual != expected:
+                raise AssertionError(f'Expected exit {expected}, got {actual}: {report}')
+            return 1, []
+        cases.append(Case('log-filter.' + name, execute,
+                          definition=json.dumps([lines, major, unfixed, expected])))
+    return cases
+
+
 def main(argv):
     if argv[1:] == ['--self-test']:
         return self_test()
@@ -101,4 +131,9 @@ def main(argv):
 
 
 if __name__ == '__main__':
+    if '--self-test' in sys.argv or any(arg in sys.argv for arg in ('--list', '--resume', '--from', '--to')):
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        from regression import main as regression_main
+        sys.exit(regression_main(['--suite', 'log-filter', *[arg for arg in sys.argv[1:] if arg != '--self-test']]))
     sys.exit(main(sys.argv))

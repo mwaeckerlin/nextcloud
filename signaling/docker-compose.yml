@@ -1,0 +1,4 @@
+services:
+  signaling:
+    build: .
+    image: mwaeckerlin/nextcloud:signaling

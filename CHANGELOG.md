@@ -1,5 +1,30 @@
 # Changelog
 
+- 2026-12-01 **1.1.27**
+    - Nextcloud can offer a login with an OpenID Connect identity provider beside the normal login, or as the only login with the login form kept at `login?direct=1`; the provider, its client secret file, user ID mode and group provisioning are set by variables and apply at the next start.
+    - Local setup instructions create the credentials file with private permissions and distinguish Compose secret files from Swarm secrets and the existing installation paths.
+    - The standard deployment includes the complete Talk backend, with media forwarding and authenticated TURN relay; the operating instructions cover public addresses, NAT and firewall rules.
+    - The HTTPS example includes Redis for file locking and Client Push, and its image versions follow the project version and Nextcloud branch automatically.
+    - External apps can use an optional HaRP deployment with persistent certificates and explicit local Docker access or a remote engine through an authenticated TLS tunnel.
+    - The PHP build patches shipped AppAPI command dispatch before signing: literal PHP CLI arguments preserve its asynchronous or synchronous behavior without requiring a shell; synchronous commands collect stdout and stderr together.
+    - The bootstrap reaps registered background processes while preserving synchronous command exit codes and complete stdout and stderr. Derived PHP entrypoints can register their own background processes.
+    - Administration browser checks detect the warning and error entries of Nextcloud 35 alongside earlier markup.
+    - The Talk media image includes the libraries required by its WebSocket transport and VideoRoom plugin.
+    - TURN registration supports the typed array settings of current Talk releases while retaining earlier JSON settings and manually configured servers.
+    - Every deployment follows MariaDB latest, including the Nextcloud version branches.
+    - Product, browser and private-VM builds explicitly refresh their upstream base images. Derived test images retain their current locally built bases, and unchanged counterparts remain reusable.
+    - Runtime tests retain completed results across waits and image replacements, keep bounded startup deadlines and report a failed private VM immediately. Waiting for a machine slot preserves the result of its own admission check.
+    - The private AppAPI VM builds its early Ext4 drivers from the module tree matching the actual netboot kernel and reports an initramfs recovery shell immediately. Missing-VM fallback builds retain the upstream refresh policy.
+    - Office browser tests verify the recorded source, upstream refresh policy and actual prepared image together.
+    - External-app runtime tests exercise modern HaRP and earlier BasicAuth clients through the same private Docker Engine, including the actual assigned app port, callback, container state and removal. Process tests observe asynchronous child completion while preserving synchronous exit and output checks.
+    - Publication checks require the current Nextcloud major version and at least its two predecessors while retaining the existing older lines.
+    - Publication prepares recorded product builds and the runtime test images before running the full regression on each architecture, and cleans up the same isolated runtime after success or failure.
+    - General HTTP and WebSocket test clients use the latest Curl and Python images, prepared before runtime capture in local and publication tests. The historical MySQL 8.4 authentication-migration fixture retains its actual older mechanism.
+    - Workflow test fixtures reject protected environment settings, secret directories and private key files before reading them, including symbolic links inside the project and session scratchpad.
+    - The architecture of the images, their stack and their branches is documented in `ARCHITECTURE.md`, with diagrams
+    - The README names the volumes, networks and version of `docker-compose.yml`, and its example stack is the same as that file, with Redis and the push server
+    - The README names arm64 beside amd64 for the legacy image, which `master` builds for both since its version 1.0.7
+
 - 2026-11-01 **1.1.26**
     - The names without `nc`, `nginx-30` to `nginx-35`, `php-fpm-30` to `php-fpm-35` and `notify-push-30` to `notify-push-35`, are published by `new-30` to `new-35` once more, as the same build as `nginx-nc30` and the others: `php-fpm-30` to `php-fpm-32` carried PHP 8.5.9 of September and now carry the patched PHP 8.3 and 8.4, and every name receives each rebuild.
 

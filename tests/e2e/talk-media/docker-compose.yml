@@ -1,0 +1,8 @@
+services:
+  talk-media-browser:
+    build: tests/e2e/talk-media
+    image: mwaeckerlin/nextcloud:talk-media-test
+    profiles:
+      - tools
+    network_mode: host
+    user: pwuser

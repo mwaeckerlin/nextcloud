@@ -1,0 +1,109 @@
+{
+  "schema": 1,
+  "sources": [
+    {
+      "id": "stable30",
+      "kind": "service",
+      "fixture": "AppAPIService-71d99e353fe3f2bde67f6a6e09eb6caa2bd3da47.php",
+      "git_blob_sha1": "71d99e353fe3f2bde67f6a6e09eb6caa2bd3da47",
+      "sha256": "cc7892edda096efb8186d598c85a1779fbecbda251758433b230c2aab82582fb",
+      "url": "https://github.com/nextcloud/app_api/blob/stable30/lib/Service/AppAPIService.php"
+    },
+    {
+      "id": "stable31",
+      "kind": "service",
+      "fixture": "AppAPIService-4bfc5164011988938d01fb2e88a3485aca0edb43.php",
+      "git_blob_sha1": "4bfc5164011988938d01fb2e88a3485aca0edb43",
+      "sha256": "5601f0fa1003cf36b5da00593e0fbae599449f23198835f2af6f052f83a2e660",
+      "url": "https://github.com/nextcloud/app_api/blob/stable31/lib/Service/AppAPIService.php"
+    },
+    {
+      "id": "stable32",
+      "kind": "service",
+      "fixture": "AppAPIService-0b0f574f772a2399d8d105adc5215cd1a65d321c.php",
+      "git_blob_sha1": "0b0f574f772a2399d8d105adc5215cd1a65d321c",
+      "sha256": "6c84dd134f6a5a295f82f45f33d76c6943993c808393d1d0f56330a80751497e",
+      "url": "https://github.com/nextcloud/app_api/blob/stable32/lib/Service/AppAPIService.php"
+    },
+    {
+      "id": "stable33",
+      "kind": "service",
+      "fixture": "AppAPIService-58b4a3bc91e36ecd537521b51b64fa4565dbbdc3.php",
+      "git_blob_sha1": "58b4a3bc91e36ecd537521b51b64fa4565dbbdc3",
+      "sha256": "914387329c72402f91b45a827db2f627a05227469412bfac07fe6b694c86cd7c",
+      "url": "https://github.com/nextcloud/app_api/blob/stable33/lib/Service/AppAPIService.php"
+    },
+    {
+      "id": "stable34",
+      "kind": "service",
+      "fixture": "AppAPIService-1d86f299a3b830e2020cee6f0b57bc4d5a9dedf6.php",
+      "git_blob_sha1": "1d86f299a3b830e2020cee6f0b57bc4d5a9dedf6",
+      "sha256": "cdc95375974611cce6cf7ec95d8664cf2768ffac8a1b482f3f48e44e9361b3f8",
+      "url": "https://github.com/nextcloud/app_api/blob/stable34/lib/Service/AppAPIService.php"
+    },
+    {
+      "id": "v32.0.0",
+      "kind": "service",
+      "fixture": "AppAPIService-c42c5078815dc191711c5fb9a18eb2eac0662d9b.php",
+      "git_blob_sha1": "c42c5078815dc191711c5fb9a18eb2eac0662d9b",
+      "sha256": "2f0af6ad75d8dba1bb6b6cae07024b14395ecd26427a972138763ef99fff2a65",
+      "url": "https://github.com/nextcloud/app_api/blob/v32.0.0/lib/Service/AppAPIService.php"
+    },
+    {
+      "id": "v33.0.0",
+      "kind": "service",
+      "fixture": "AppAPIService-bf45b5fcf2fccd3c7c0fbcf4ace912e4f100c12c.php",
+      "git_blob_sha1": "bf45b5fcf2fccd3c7c0fbcf4ace912e4f100c12c",
+      "sha256": "fe8bca14c1f2dba6aaa7b461a79cbb117c173b798e62e7d37cced230feb7e814",
+      "url": "https://github.com/nextcloud/app_api/blob/v33.0.0/lib/Service/AppAPIService.php"
+    },
+    {
+      "id": "stable30",
+      "kind": "shipped",
+      "fixture": "shipped-6eb6a9879c25a40ed018e15cec0792aa65085cb7.json",
+      "git_blob_sha1": "6eb6a9879c25a40ed018e15cec0792aa65085cb7",
+      "sha256": "b29dcb23d1af56443a2f0d3a2a3a083bf9bdd9fd64897955fea15400daa78d9a",
+      "url": "https://github.com/nextcloud/server/blob/stable30/core/shipped.json"
+    },
+    {
+      "id": "stable31",
+      "kind": "shipped",
+      "fixture": "shipped-79a88cf22f09cadb3847f3c3bf63e5c605650289.json",
+      "git_blob_sha1": "79a88cf22f09cadb3847f3c3bf63e5c605650289",
+      "sha256": "81a0c3f3c1f8dd81682d7c0154d6b59ffff4bf631f313eba915012f2d2de9875",
+      "url": "https://github.com/nextcloud/server/blob/stable31/core/shipped.json"
+    },
+    {
+      "id": "stable32",
+      "kind": "shipped",
+      "fixture": "shipped-79a88cf22f09cadb3847f3c3bf63e5c605650289.json",
+      "git_blob_sha1": "79a88cf22f09cadb3847f3c3bf63e5c605650289",
+      "sha256": "81a0c3f3c1f8dd81682d7c0154d6b59ffff4bf631f313eba915012f2d2de9875",
+      "url": "https://github.com/nextcloud/server/blob/stable32/core/shipped.json"
+    },
+    {
+      "id": "stable33",
+      "kind": "shipped",
+      "fixture": "shipped-0ea8051cadd0756567c80b1e8f969f3c998476b1.json",
+      "git_blob_sha1": "0ea8051cadd0756567c80b1e8f969f3c998476b1",
+      "sha256": "89ad81825cac15e98d762b08ce016598ea8676a5c977ba0884ca37a417e34da1",
+      "url": "https://github.com/nextcloud/server/blob/stable33/core/shipped.json"
+    },
+    {
+      "id": "stable34",
+      "kind": "shipped",
+      "fixture": "shipped-2b1c69928908a71029e9948af31139025a58604e.json",
+      "git_blob_sha1": "2b1c69928908a71029e9948af31139025a58604e",
+      "sha256": "148c23299e973fc44aadd2c91107d4d4787b89829e45becd9409e7aa0fe6696a",
+      "url": "https://github.com/nextcloud/server/blob/stable34/core/shipped.json"
+    },
+    {
+      "id": "stable35",
+      "kind": "service",
+      "fixture": "AppAPIService-1d86f299a3b830e2020cee6f0b57bc4d5a9dedf6.php",
+      "git_blob_sha1": "1d86f299a3b830e2020cee6f0b57bc4d5a9dedf6",
+      "sha256": "cdc95375974611cce6cf7ec95d8664cf2768ffac8a1b482f3f48e44e9361b3f8",
+      "url": "https://github.com/nextcloud/app_api/blob/stable35/lib/Service/AppAPIService.php"
+    }
+  ]
+}

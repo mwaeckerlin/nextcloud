@@ -1,0 +1,20 @@
+# Explicit opt-in: docker compose -f docker-compose.yml -f docker-compose.appapi.yml --profile appapi up -d
+services:
+  nextcloud-nginx:
+    networks:
+      - appapi
+
+  nextcloud-php-fpm:
+    networks:
+      - appapi
+
+  appapi-harp:
+    group_add:
+      - "${DOCKER_SOCKET_GID:?Set the numeric group ID of the Docker socket}"
+    volumes:
+      - type: bind
+        source: ${DOCKER_SOCKET_PATH:-/var/run/docker.sock}
+        target: /var/run/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false

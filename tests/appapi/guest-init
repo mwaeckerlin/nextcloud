@@ -1,0 +1,60 @@
+#!/bin/sh
+set -eu
+if ! mountpoint -q /proc; then mount -t proc proc /proc; fi
+if ! mountpoint -q /sys; then mount -t sysfs sysfs /sys; fi
+if ! mountpoint -q /dev; then mount -t devtmpfs devtmpfs /dev; fi
+mkdir -p /run /sys/fs/cgroup /etc/frp
+mount -t tmpfs tmpfs /run
+mount -t cgroup2 none /sys/fs/cgroup
+modprobe virtio_net
+ip link set lo up
+ip link set eth0 up
+ip addr add 10.0.2.15/24 dev eth0
+ip route add default via 10.0.2.2
+printf 'nameserver 10.0.2.3\n' > /etc/resolv.conf
+for argument in $(cat /proc/cmdline); do
+    case "$argument" in
+        fixture_metadata=*) metadata="${argument#fixture_metadata=}" ;;
+    esac
+done
+test -n "${metadata:-}"
+dockerd --host=unix:///run/docker.sock --storage-driver=vfs --iptables=false --ip6tables=false --bridge=none --ip-masq=false --userland-proxy=false > /run/dockerd.log 2>&1 &
+deadline=180
+until docker info > /dev/null 2>&1; do
+    deadline=$((deadline - 1))
+    if test "$deadline" -le 0; then
+        cat /run/dockerd.log
+        poweroff -f
+    fi
+    sleep 1
+done
+printf 'APPAPI_GUEST_KERNEL=%s\n' "$(uname -r)"
+docker version --format 'APPAPI_GUEST_DOCKER={{.Server.Version}}'
+for name in client.crt client.key ca.crt frpc.toml; do
+    wget -q -O "/etc/frp/$name" "$metadata/guest/$name"
+done
+chmod 600 /etc/frp/client.key /etc/frp/frpc.toml
+(
+    mkdir -p /run/dns-hosts
+    dnsmasq --keep-in-foreground --no-hosts --no-resolv --server=10.0.2.3 --hostsdir=/run/dns-hosts --address="/legacy-engine/10.0.2.15" --listen-address=127.0.0.1 --bind-interfaces > /run/dnsmasq.log 2>&1 &
+    printf 'nameserver 127.0.0.1\n' > /etc/resolv.conf
+    current_host=''
+    while :; do
+        if wget -q -O /run/nextcloud-host.pending "$metadata/guest/nextcloud-host"; then
+            nextcloud_host="$(cat /run/nextcloud-host.pending)"
+            if printf '%s\n' "$nextcloud_host" | awk -F. 'NF != 4 {exit 1} {for (i=1; i<=4; i++) if ($i !~ /^[0-9]+$/ || $i > 255) exit 1}'; then
+                if test "$nextcloud_host" != "$current_host"; then
+                    printf '%s nextcloud-nginx\n' "$nextcloud_host" > /run/nextcloud-host.new
+                    mv /run/nextcloud-host.new /run/dns-hosts/nextcloud
+                    current_host="$nextcloud_host"
+                fi
+                if resolved="$(nslookup -type=A nextcloud-nginx 127.0.0.1 2>/dev/null)" && printf '%s\n' "$resolved" | awk -v expected="$nextcloud_host" '{for (i=1; i<=NF; i++) if ($i == expected) found=1} END {exit !found}'; then
+                    wget -q -O /dev/null --post-data="dns-ready=1&address=$nextcloud_host" "$metadata/guest-ready" || true
+                fi
+            fi
+        fi
+        sleep 2
+    done
+) &
+echo 'APPAPI_GUEST_DOCKER_READY'
+exec frpc -c /etc/frp/frpc.toml

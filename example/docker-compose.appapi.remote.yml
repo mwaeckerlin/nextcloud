@@ -1,0 +1,53 @@
+# Socket-free remote engine: select this overlay instead of docker-compose.appapi.yml.
+services:
+  nextcloud-nginx:
+    networks:
+      - appapi
+
+  nextcloud-php-fpm:
+    networks:
+      - appapi
+
+  appapi-harp:
+    image: mwaeckerlin/nextcloud:appapi-harp-v1.1.27
+    profiles:
+      - appapi
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NC_INSTANCE_URL: ${APPAPI_NEXTCLOUD_URL:-https://${HOST}${WEBROOT:-}}
+      HP_SHARED_KEY_FILE: /run/secrets/nextcloud_harp_secret
+      HP_TRUSTED_PROXY_IPS: ${APPAPI_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      HP_VERBOSE_START: "0"
+      HP_EXAPP_BIND_MOUNTS_DISABLED: ${APPAPI_BIND_MOUNTS_DISABLED:-true}
+      HP_FRP_DISABLE_TLS: "false"
+      HP_DOCKER_ENGINE_PORTS: ${APPAPI_DOCKER_ENGINE_PORTS:-24001-24099}
+    secrets:
+      - nextcloud_harp_secret
+    ports:
+      - "${APPAPI_FRP_BIND_ADDRESS:-127.0.0.1}:${APPAPI_FRP_PORT:-8782}:8782/tcp"
+    volumes:
+      - harp-certs:/certs
+    tmpfs:
+      - /run/harp:uid=65532,gid=65532,mode=0700
+      - /tmp:uid=65532,gid=65532,mode=1777
+    networks:
+      - appapi
+    restart: unless-stopped
+
+secrets:
+  nextcloud_harp_secret:
+    environment: NEXTCLOUD_HARP_SECRET
+
+volumes:
+  harp-certs:
+
+networks:
+  appapi:
+    name: ${APPAPI_NETWORK:-nextcloud-appapi}
+    driver_opts:
+      encrypted: 1

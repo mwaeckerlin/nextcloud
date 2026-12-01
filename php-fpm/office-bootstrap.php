@@ -1,6 +1,41 @@
 <?php
 declare(strict_types=1);
 
+// Only these explicitly registered background resources are reaped here.
+// An inline caller may register its own child before including this script.
+$bootstrapBackgroundProcesses ??= [];
+const BOOTSTRAP_CHILD_POLL_SECONDS = 1;
+
+function reapBackgroundProcesses(): void
+{
+    global $bootstrapBackgroundProcesses;
+    foreach ($bootstrapBackgroundProcesses as $key => $process) {
+        if (!is_resource($process)) {
+            unset($bootstrapBackgroundProcesses[$key]);
+            continue;
+        }
+        $status = proc_get_status($process);
+        if (!$status['running']) {
+            unset($bootstrapBackgroundProcesses[$key]);
+            proc_close($process);
+        }
+    }
+}
+
+function waitForProcess($process): int
+{
+    do {
+        $status = proc_get_status($process);
+        reapBackgroundProcesses();
+        if ($status['running']) {
+            usleep(BOOTSTRAP_CHILD_POLL_SECONDS * 1_000_000);
+        }
+    } while ($status['running']);
+    $code = proc_close($process);
+    // PHP before 8.3 does not cache the status read by proc_get_status.
+    return $code >= 0 ? $code : ($status['signaled'] ? $status['termsig'] : $status['exitcode']);
+}
+
 function logMessage(string $message): void
 {
     fwrite(STDERR, "nextcloud-office-bootstrap: {$message}\n");
@@ -53,9 +88,10 @@ function runOcc(array $args, bool $live = false): array
     $partial = [1 => '', 2 => ''];
     $open = [1 => $pipes[1], 2 => $pipes[2]];
     while ($open !== []) {
+        reapBackgroundProcesses();
         $read = array_values($open);
         $write = $except = null;
-        if (stream_select($read, $write, $except, null) === false) {
+        if (stream_select($read, $write, $except, BOOTSTRAP_CHILD_POLL_SECONDS) === false) {
             break;
         }
         foreach ($open as $channel => $pipe) {
@@ -81,7 +117,7 @@ function runOcc(array $args, bool $live = false): array
             }
         }
     }
-    $code = proc_close($proc);
+    $code = waitForProcess($proc);
 
     return [$code, $output[1], $output[2]];
 }
@@ -526,7 +562,7 @@ function applyNotifyPushConfig(): void
 }
 
 // Talk high-performance backend: where TALK_SIGNALING_HOST names the signaling
-// server of docker-compose.talk.yml, Talk is installed and the server is
+// server of the standard stack, Talk is installed and the server is
 // registered at <public URL>/standalone-signaling, which nginx forwards to it.
 // TALK_SIGNALING_URL sets another address.
 function applyTalkConfig(): void
@@ -541,7 +577,114 @@ function applyTalkConfig(): void
     logOcc('app:enable spreed', ['app:enable', 'spreed']);
     $proc = proc_open(['/usr/bin/php', '/usr/local/bin/talk-signaling.php', $url], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes);
     if (is_resource($proc)) {
-        proc_close($proc);
+        waitForProcess($proc);
+    }
+}
+
+// A switch variable: null while unset, otherwise 1 or 0. Anything else is an
+// error that stops the whole OpenID Connect configuration.
+function readSwitch(string $name, array &$errors): ?string
+{
+    $value = strtolower(trim((string) getenv($name)));
+    if ($value === '') {
+        return null;
+    }
+    if (in_array($value, ['1', 'true', 'yes', 'on'], true)) {
+        return '1';
+    }
+    if (in_array($value, ['0', 'false', 'no', 'off'], true)) {
+        return '0';
+    }
+    $errors[] = "{$name} is '{$value}', expected 1 or 0";
+    return null;
+}
+
+// OpenID Connect: where OIDC_DISCOVERY_URI names an identity provider, the app
+// user_oidc is installed and one provider is registered or updated at every
+// start. A variable that is unset leaves the setting as an administrator
+// saved it. Without OIDC_DISCOVERY_URI nothing is installed or changed.
+function applyOidcConfig(): void
+{
+    $discovery = trim((string) getenv('OIDC_DISCOVERY_URI'));
+    if ($discovery === '') {
+        return;
+    }
+    if (!isInstalled()) {
+        logMessage('OpenID Connect is not configured: Nextcloud is not installed');
+        return;
+    }
+    $errors = [];
+    $scheme = strtolower((string) parse_url($discovery, PHP_URL_SCHEME));
+    if (!isValidUrl($discovery) || !in_array($scheme, ['http', 'https'], true)) {
+        $errors[] = "OIDC_DISCOVERY_URI '{$discovery}' is no http or https address";
+    } elseif ($scheme === 'http') {
+        logMessage('warning: OIDC_DISCOVERY_URI is an http address, so the login data of the provider travel unencrypted');
+    }
+    $provider = trim((string) getenv('OIDC_PROVIDER_ID')) ?: 'oidc';
+    if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}$/', $provider)) {
+        $errors[] = "OIDC_PROVIDER_ID '{$provider}' may hold letters, digits, space, dot, dash and underscore, at most 128 characters";
+    }
+    $clientId = trim((string) getenv('OIDC_CLIENT_ID'));
+    if ($clientId === '') {
+        $errors[] = 'OIDC_CLIENT_ID is empty';
+    }
+    $secretFile = trim((string) getenv('OIDC_CLIENT_SECRET_FILE')) ?: '/run/secrets/nextcloud_oidc_client_secret';
+    $secret = '';
+    if (!is_file($secretFile)) {
+        $errors[] = "the client secret file {$secretFile} is missing";
+    } elseif (($content = @file_get_contents($secretFile)) === false) {
+        $errors[] = "the client secret file {$secretFile} is unreadable";
+    } elseif (($secret = trim($content)) === '') {
+        $errors[] = "the client secret file {$secretFile} is empty";
+    }
+    $uniqueUid = readSwitch('OIDC_UNIQUE_UID', $errors);
+    $groups = readSwitch('OIDC_GROUPS', $errors);
+    $only = readSwitch('OIDC_ONLY', $errors);
+    if ($errors !== []) {
+        logMessage('OpenID Connect is not configured: ' . implode('; ', $errors));
+        return;
+    }
+
+    if (!is_dir('/app/apps/user_oidc') && !is_dir('/app/custom_apps/user_oidc')) {
+        logOcc('app:install user_oidc', ['app:install', 'user_oidc']);
+    }
+    if (logOcc('app:enable user_oidc', ['app:enable', 'user_oidc']) !== 0) {
+        logMessage('OpenID Connect is not configured: the app user_oidc could not be enabled');
+        return;
+    }
+
+    // the options differ between releases of user_oidc, so only the ones its
+    // command lists are passed
+    $help = runOcc(['user_oidc:provider', '--help', '--no-ansi'])[1];
+    // the secret goes to the command as a file, never as an argument that the process list shows
+    if (!str_contains($help, '--clientsecret-file')) {
+        logMessage('OpenID Connect is not configured: this Nextcloud release has no --clientsecret-file');
+        return;
+    }
+    $arguments = ['user_oidc:provider', $provider, '--clientid=' . $clientId,
+        '--clientsecret-file=' . $secretFile, '--discoveryuri=' . $discovery];
+    foreach ([['--unique-uid', $uniqueUid, 'OIDC_UNIQUE_UID'], ['--group-provisioning', $groups, 'OIDC_GROUPS']] as [$option, $value, $name]) {
+        if ($value === null) {
+            continue;
+        }
+        if (!str_contains($help, $option)) {
+            logMessage("the installed user_oidc has no {$option}, {$name} is ignored");
+            continue;
+        }
+        $arguments[] = $option . '=' . $value;
+    }
+    logMessage("user_oidc:provider {$provider} …");
+    [$code, $stdout, $stderr] = runOcc(array_merge($arguments, ['--no-interaction', '--no-ansi', '--no-warnings']));
+    $output = preg_replace('/\s+/', ' ', str_replace($secret, '[client secret]', trim($stdout . ' ' . $stderr)));
+    logMessage("user_oidc:provider {$provider} returned {$code}" . ($output !== '' ? ': ' . $output : ''));
+    if ($code !== 0) {
+        return;
+    }
+    if ($only !== null) {
+        // 1 makes OpenID Connect the only login; administrators still reach
+        // the login form at <public URL>/index.php/login?direct=1
+        [$code, , $stderr] = setAppString('user_oidc', 'allow_multiple_user_backends', $only === '1' ? '0' : '1');
+        logMessage('allow_multiple_user_backends ' . ($only === '1' ? '0' : '1') . " set returned {$code}" . ($stderr ? " error: {$stderr}" : ''));
     }
 }
 
@@ -550,6 +693,8 @@ function applyTalkConfig(): void
 $logFollow = proc_open(['/usr/bin/php', '/usr/local/bin/log-follow.php'], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $logFollowPipes);
 if (!is_resource($logFollow)) {
     logMessage('Failed to pass nextcloud.log on to the container log');
+} else {
+    $bootstrapBackgroundProcesses[] = $logFollow;
 }
 
 ensureAutoconfig();
@@ -568,11 +713,12 @@ if (isInstalled()) {
 applyOfficeConfig();
 applyNotifyPushConfig();
 applyTalkConfig();
+applyOidcConfig();
 if (isInstalled()) {
     // before the first background job, see theming-appdata.php
     $theming = proc_open(['/usr/bin/php', '/usr/local/bin/theming-appdata.php'], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $themingPipes);
     if (is_resource($theming)) {
-        proc_close($theming);
+        waitForProcess($theming);
     }
 }
 
@@ -581,6 +727,8 @@ if (isInstalled()) {
 $cron = proc_open(['/usr/bin/php', '/usr/local/bin/cron.php'], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $cronPipes);
 if (!is_resource($cron)) {
     logMessage('Failed to start the background jobs');
+} else {
+    $bootstrapBackgroundProcesses[] = $cron;
 }
 
 // The PHP limits of the legacy image: UPLOAD_MAX_FILESIZE bounds uploads and
@@ -614,5 +762,5 @@ if (!is_resource($proc)) {
     exit(1);
 }
 
-$exitCode = proc_close($proc);
+$exitCode = waitForProcess($proc);
 exit(is_int($exitCode) ? $exitCode : 1);

@@ -15,9 +15,22 @@
 
 set -uo pipefail
 
+if [[ "${1:-}" != --internal-run ]]; then
+    if [[ $# -gt 0 && "$1" != --* ]]; then
+        exec python3 "$(dirname "$0")/regression.py" --suite image --images "$@"
+    fi
+    exec python3 "$(dirname "$0")/regression.py" --suite image "$@"
+fi
+shift
+NEXTCLOUD_TEST_OWNER="${PACTA_LOCK_HOLDER_MACHINE:-local-image-$(python3 -c 'print(__import__("uuid").uuid4().hex)')}"
+export NEXTCLOUD_TEST_OWNER
+docker() { python3 tests/image_docker.py "$@"; }
+
 PASS=0
 FAIL=0
 declare -a FAILED_NAMES
+NGINX_CONTAINER="nextcloud-contract-nginx-$$"
+MYSQL_CONTAINER="nextcloud-contract-mysql-$$"
 
 _pass() { PASS=$((PASS + 1)); echo "  PASS  $1"; }
 _fail() { FAIL=$((FAIL + 1)); FAILED_NAMES+=("$1"); echo "  FAIL  $1: $2"; }
@@ -36,57 +49,84 @@ _image_exists() {
 _no_interpreter() {
     local image="$1" path="$2" name="$3"
     shift 3
-    if docker run --rm --pull=never --entrypoint "${path}" "${image}" "$@" > /dev/null 2>&1; then
+    local diagnostic result=0
+    diagnostic=$(docker run --rm --pull=never --entrypoint "${path}" "${image}" "$@" 2>&1) || result=$?
+    if [[ "$result" == 0 ]]; then
         _fail "${image}_no_${name}" "${path} exists — image is not headless"
-    else
+    elif [[ "$diagnostic" == *"${path}"* && ( "$diagnostic" == *"no such file or directory"* || "$diagnostic" == *"executable file not found"* ) ]]; then
         _pass "${image}_no_${name}"
+    else
+        _fail "${image}_no_${name}" "the interpreter probe failed before absence was established: ${diagnostic}"
     fi
 }
 
 # A version branch new-NN sets `ARG SOURCE_FILE="latest-NN.tar.bz2"`; its image
 # must then carry Nextcloud NN, because an installation upgrades one major
 # version at a time and pulls the tag of exactly the version it steps to. The
-# branch new downloads `latest.tar.bz2` and accepts any version. Only the
-# php-fpm image carries the real version.php; the nginx image has stubs.
+# branch new downloads `latest.tar.bz2` and requires its actual major and the
+# two preceding lines in the branch generator. Only php-fpm carries the real
+# version.php; the nginx image has stubs.
 _nextcloud_major() {
     local image="$1" expected
     expected=$(sed -nE 's/^ARG SOURCE_FILE="latest-([0-9]+)\.tar\.bz2"$/\1/p' php-fpm/Dockerfile)
-    local major
+    local major result=0
     major=$(docker run --rm --pull=never --entrypoint /usr/bin/php "${image}" \
-        -r 'include "/app/version.php"; echo $OC_Version[0];' 2> /dev/null)
-    if [[ -z "${major}" ]]; then
-        _fail "${image}_nextcloud_version" "no /app/version.php readable"
+        -r 'include "/app/version.php"; echo $OC_Version[0];' 2> /dev/null) || result=$?
+    if [[ "$result" != 0 || ! "$major" =~ ^[0-9]+$ ]]; then
+        _fail "${image}_nextcloud_version" "no numeric /app/version.php major readable, exit ${result}"
     elif [[ -n "${expected}" && "${major}" != "${expected}" ]]; then
         _fail "${image}_nextcloud_version" "Nextcloud ${major}, branch expects ${expected}"
     else
         _pass "${image}_nextcloud_version (${major})"
+        if [[ -z "$expected" ]]; then
+            local first last
+            first=$(sed -nE 's/^START_VERSION="\$\{START_VERSION:-([0-9]+)\}"$/\1/p' create-branches.sh)
+            last=$(sed -nE 's/^END_VERSION="\$\{END_VERSION:-([0-9]+)\}"$/\1/p' create-branches.sh)
+            if [[ ! "$first" =~ ^[0-9]+$ || ! "$last" =~ ^[0-9]+$ ]]; then
+                _fail "${image}_generated_major_lines" "the branch generator must declare numeric START_VERSION and END_VERSION"
+            elif (( 10#$first > 10#$major - 2 || 10#$last < 10#$major )); then
+                _fail "${image}_generated_major_lines" "generated Nextcloud ${first}–${last} omit part of the latest three lines ending at ${major}"
+            else
+                _pass "${image}_generated_major_lines (${first}–${last}, current ${major})"
+            fi
+        fi
     fi
 }
 
 echo "==> Image contract: headless images"
 
 for image in "$@"; do
+    export NEXTCLOUD_CONTRACT_IMAGE="${image}"
     _image_exists "${image}" || continue
-    _no_interpreter "${image}" /bin/sh      sh      -c :
-    _no_interpreter "${image}" /bin/bash    bash    -c :
-    _no_interpreter "${image}" /bin/busybox busybox ls /
-    _no_interpreter "${image}" /usr/bin/perl perl   -e 1
+    if [[ "${image}" != *:appapi-harp* ]]; then
+        _no_interpreter "${image}" /bin/sh      sh      -c :
+        _no_interpreter "${image}" /bin/bash    bash    -c :
+        _no_interpreter "${image}" /bin/busybox busybox ls /
+        _no_interpreter "${image}" /usr/bin/perl perl   -e 1
+    else
+        runtime_user=$(docker image inspect --format '{{.Config.User}}' "${image}")
+        if [[ "${runtime_user}" == "65532:65532" ]]; then
+            _pass "${image}_nonroot_runtime_user"
+        else
+            _fail "${image}_nonroot_runtime_user" "HaRP does not declare its non-root runtime user"
+        fi
+    fi
     if [[ "${image}" == *:nginx* ]]; then
         # nginx starts without php-fpm and collabora: in a swarm their names
         # reach the DNS only once their tasks run, so nginx resolves them per
         # request and answers 502 until they are there.
         alone_net="nc-contract-alone-$$"
         docker network create "${alone_net}" > /dev/null
-        docker run -d --pull=never --name nc-contract-nginx-alone --network "${alone_net}" "${image}" > /dev/null
+        docker run -d --pull=never --name ${NGINX_CONTAINER} --network "${alone_net}" "${image}" > /dev/null
         sleep 5
-        running=$(docker inspect --format '{{.State.Running}}' nc-contract-nginx-alone 2> /dev/null)
+        running=$(docker inspect --format '{{.State.Running}}' ${NGINX_CONTAINER} 2> /dev/null)
         codes=""
         for path in /index.php /browser/dist/cool.html /hosting/discovery /push/test/version /standalone-signaling/api/v1/welcome; do
-            codes+="$(docker run --rm --network "${alone_net}" curlimages/curl:8.10.1 --silent --max-time 10 \
-                --output /dev/null --write-out '%{http_code}' "http://nc-contract-nginx-alone:8080${path}") "
+            codes+="$(docker run --rm --network "${alone_net}" curlimages/curl:latest --silent --max-time 10 \
+                --output /dev/null --write-out '%{http_code}' "http://${NGINX_CONTAINER}:8080${path}") "
         done
-        startlog=$(grep -m1 'emerg' <<< "$(docker logs nc-contract-nginx-alone 2>&1)" || true)
-        docker rm -f nc-contract-nginx-alone > /dev/null
+        startlog=$(grep -m1 'emerg' <<< "$(docker logs ${NGINX_CONTAINER} 2>&1)" || true)
+        docker rm -f ${NGINX_CONTAINER} > /dev/null
         docker network rm "${alone_net}" > /dev/null
         if [[ "${running}" == "true" && "${codes}" == "502 502 502 502 502 " ]]; then
             _pass "${image}_starts_without_upstreams"
@@ -276,9 +316,10 @@ for image in "$@"; do
         # account Nextcloud logs in with and names the ALTER USER; after an
         # administrator ran it, PHP logs in with caching_sha2_password. Against
         # a real MySQL 8.4 without TLS, as in the stack.
-        mysql_net="nc-contract-mysql-$$"
+        mysql_net="${MYSQL_CONTAINER}-$$"
         docker network create "${mysql_net}" > /dev/null
-        docker run -d --name nc-contract-mysql --network "${mysql_net}" \
+        docker run -d --name ${MYSQL_CONTAINER} --network "${mysql_net}" \
+            --user mysql \
             -e MYSQL_ROOT_PASSWORD=contract-root -e MYSQL_DATABASE=nextcloud \
             mysql:8.4 --mysql-native-password=ON > /dev/null
         # over TCP: the entrypoint of the image first runs a temporary server
@@ -286,13 +327,13 @@ for image in "$@"; do
         # check over the socket passed during that phase, and on the arm64
         # runner db-auth.php then met a refused connection
         for second in $(seq 1 180); do
-            docker exec nc-contract-mysql mysql --protocol=tcp -h127.0.0.1 -uroot -pcontract-root -e 'SELECT 1' > /dev/null 2>&1 && break
+            docker exec ${MYSQL_CONTAINER} mysql --protocol=tcp -h127.0.0.1 -uroot -pcontract-root -e 'SELECT 1' > /dev/null 2>&1 && break
             sleep 1
         done
-        docker exec nc-contract-mysql mysql --protocol=tcp -h127.0.0.1 -uroot -pcontract-root -e \
+        docker exec ${MYSQL_CONTAINER} mysql --protocol=tcp -h127.0.0.1 -uroot -pcontract-root -e \
             "CREATE USER 'nextcloud'@'%' IDENTIFIED WITH mysql_native_password BY 'contract-pw'; GRANT ALL ON nextcloud.* TO 'nextcloud'@'%';" > /dev/null 2>&1
         auth_config=$(mktemp)
-        printf '<?php\n$CONFIG = ["dbtype" => "mysql", "dbhost" => "nc-contract-mysql", "dbname" => "nextcloud", "dbuser" => "nextcloud", "dbpassword" => "contract-pw"];\n' > "${auth_config}"
+        printf '<?php\n$CONFIG = ["dbtype" => "mysql", "dbhost" => "%s", "dbname" => "nextcloud", "dbuser" => "nextcloud", "dbpassword" => "contract-pw"];\n' "${MYSQL_CONTAINER}" > "${auth_config}"
         # mktemp creates it for its owner alone; the user of the image reads it
         chmod 644 "${auth_config}"
         auth_run() {
@@ -303,11 +344,11 @@ for image in "$@"; do
             docker rm "${runner}" > /dev/null
         }
         auth_first=$(auth_run)
-        docker exec nc-contract-mysql mysql -uroot -pcontract-root -e \
+        docker exec ${MYSQL_CONTAINER} mysql -uroot -pcontract-root -e \
             "ALTER USER 'nextcloud'@'%' IDENTIFIED WITH caching_sha2_password BY 'contract-pw'; FLUSH PRIVILEGES;" > /dev/null 2>&1
-        auth_plugin=$(docker exec nc-contract-mysql mysql -uroot -pcontract-root -N -e "SELECT plugin FROM mysql.user WHERE user='nextcloud'" 2> /dev/null)
+        auth_plugin=$(docker exec ${MYSQL_CONTAINER} mysql -uroot -pcontract-root -N -e "SELECT plugin FROM mysql.user WHERE user='nextcloud'" 2> /dev/null)
         auth_second=$(auth_run)
-        docker rm -f nc-contract-mysql > /dev/null
+        docker rm -f ${MYSQL_CONTAINER} > /dev/null
         docker network rm "${mysql_net}" > /dev/null
         rm -f "${auth_config}"
         if [[ "${auth_first}" == *"warning: MySQL 8.4"*"mysql_native_password"*"ALTER USER 'nextcloud'@'%' IDENTIFIED WITH caching_sha2_password"* \
@@ -346,6 +387,20 @@ for image in "$@"; do
             _pass "${image}_runs"
         else
             _fail "${image}_runs" "$(docker run --rm --pull=never "${image}" --help 2>&1 | head -3)"
+        fi
+    fi
+    if [[ "${image}" == *:janus* ]]; then
+        if python3 tests/janus-runtime-contract.py "${image}"; then
+            _pass "${image}_websocket_api_and_videoroom"
+        else
+            _fail "${image}_websocket_api_and_videoroom" "the actual Janus WebSocket API and VideoRoom plugin are unavailable"
+        fi
+    fi
+    if [[ "${image}" == *:signaling* ]]; then
+        if python3 tests/signaling-session-contract.py "${image}"; then
+            _pass "${image}_generated_session_keys"
+        else
+            _fail "${image}_generated_session_keys" "the actual entrypoint did not generate private session keys with at least 128 random bits"
         fi
     fi
 done

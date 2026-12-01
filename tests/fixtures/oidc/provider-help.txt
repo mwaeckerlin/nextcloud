@@ -1,0 +1,69 @@
+Description:
+  Create, show or update a OpenId connect provider config given the identifier of a provider
+
+Usage:
+  user_oidc:provider [options] [--] [<identifier>]
+
+Arguments:
+  identifier                                                                 Administrative identifier name of the provider in the setup
+
+Options:
+  -c, --clientid=CLIENTID                                                    OpenID client identifier
+  -s, --clientsecret=CLIENTSECRET                                            OpenID client secret
+      --clientsecret-file=CLIENTSECRET-FILE                                  File that contains the OpenID client secret
+      --clientsecret-env=CLIENTSECRET-ENV                                    Environment variable that contains the OpenID client secret
+  -d, --discoveryuri=DISCOVERYURI                                            OpenID discovery endpoint uri
+  -e, --endsessionendpointuri=ENDSESSIONENDPOINTURI                          OpenID end session endpoint uri
+  -p, --postlogouturi=POSTLOGOUTURI                                          Post logout URI
+  -o, --scope[=SCOPE]                                                        OpenID requested value scopes, if not set defaults to "openid email profile"
+      --unique-uid=UNIQUE-UID                                                Determines if unique user ids shall be used or not. 1 to enable, 0 to disable
+      --use-private-key-jwt=USE-PRIVATE-KEY-JWT                              If enabled, user_oidc will use the private key JWT authentication method instead of using the client secret. 1 to enable, 0 to disable (default when creating a new provider)
+      --check-bearer=CHECK-BEARER                                            Determines if Nextcloud API/WebDav calls should check the Bearer token against this provider or not. 1 to enable, 0 to disable (default when creating a new provider)
+      --bearer-provisioning=BEARER-PROVISIONING                              Determines if Nextcloud API/WebDav calls should automatically provision the user, when sending API and WebDav Requests with a Bearer token. 1 to enable, 0 to disable (default when creating a new provider)
+      --send-id-token-hint=SEND-ID-TOKEN-HINT                                Determines if ID token should be included as a parameter to the end_session_endpoint URL when using unified logout. 1 to enable, 0 to disable
+      --mapping-display-name=MAPPING-DISPLAY-NAME                            Attribute mapping of the display name
+      --mapping-email=MAPPING-EMAIL                                          Attribute mapping of the email address
+      --mapping-quota=MAPPING-QUOTA                                          Attribute mapping of the quota
+      --mapping-uid=MAPPING-UID                                              Attribute mapping of the user id
+      --extra-claims=EXTRA-CLAIMS                                            Extra claims to request when getting tokens
+      --mapping-language=MAPPING-LANGUAGE                                    Attribute mapping of the account language
+      --mapping-locale=MAPPING-LOCALE                                        Attribute mapping of the account locale
+      --mapping-website=MAPPING-WEBSITE                                      Attribute mapping of the website
+      --mapping-avatar=MAPPING-AVATAR                                        Attribute mapping of the avatar
+      --mapping-twitter=MAPPING-TWITTER                                      Attribute mapping of twitter
+      --mapping-fediverse=MAPPING-FEDIVERSE                                  Attribute mapping of the fediverse
+      --mapping-organisation=MAPPING-ORGANISATION                            Attribute mapping of the organisation
+      --mapping-role=MAPPING-ROLE                                            Attribute mapping of the role
+      --mapping-headline=MAPPING-HEADLINE                                    Attribute mapping of the headline
+      --mapping-biography=MAPPING-BIOGRAPHY                                  Attribute mapping of the biography
+      --mapping-phone=MAPPING-PHONE                                          Attribute mapping of the phone
+      --mapping-gender=MAPPING-GENDER                                        Attribute mapping of the gender
+      --mapping-pronouns=MAPPING-PRONOUNS                                    Attribute mapping of the pronouns
+      --mapping-birthdate=MAPPING-BIRTHDATE                                  Attribute mapping of the birth date
+      --mapping-address=MAPPING-ADDRESS                                      Attribute mapping of the address
+      --mapping-street_address=MAPPING-STREET_ADDRESS                        Attribute mapping of the street address
+      --mapping-postal_code=MAPPING-POSTAL_CODE                              Attribute mapping of the postal code
+      --mapping-locality=MAPPING-LOCALITY                                    Attribute mapping of the locality
+      --mapping-region=MAPPING-REGION                                        Attribute mapping of the region
+      --mapping-country=MAPPING-COUNTRY                                      Attribute mapping of the country
+      --group-provisioning=GROUP-PROVISIONING                                Flag to toggle group provisioning. 1 to enable, 0 to disable (default)
+      --group-whitelist-regex=GROUP-WHITELIST-REGEX                          Group whitelist regex
+      --group-restrict-login-to-whitelist=GROUP-RESTRICT-LOGIN-TO-WHITELIST  Restrict login for users that are not in any whitelisted groups. 1 to enable, 0 to disable (default)
+      --group-forbid-login-without-group=GROUP-FORBID-LOGIN-WITHOUT-GROUP    Forbid login for users that are not member of any group provided by the OIDC group claim. 1 to enable, 0 to disable (default)
+      --mapping-groups=MAPPING-GROUPS                                        Attribute mapping of the groups
+      --mapping-group-admin-for=MAPPING-GROUP-ADMIN-FOR                      Attribute mapping for the "Group admin for" field
+      --entraid-group-names=ENTRAID-GROUP-NAMES                              Turn on usage of mapping guid to names with Microsoft Graph. 1 to enable, 0 to disable (default)
+      --resolve-nested-claims=RESOLVE-NESTED-CLAIMS                          Enable support for dot-separated and fallback claim mappings (e.g. "a.b | c.d | e"). 1 to enable, 0 to disable (default)
+      --output[=OUTPUT]                                                      Output format (plain, json or json_pretty, default is plain) [default: "plain"]
+  -h, --help                                                                 Display help for the given command. When no command is given display help for the list command
+      --silent                                                               Do not output any message
+  -q, --quiet                                                                Only errors are displayed. All other output is suppressed
+  -V, --version                                                              Display this application version
+      --ansi|--no-ansi                                                       Force (or disable --no-ansi) ANSI output
+  -n, --no-interaction                                                       Do not ask any interactive question
+      --no-warnings                                                          Skip global warnings, show command output only
+  -v|vv|vvv, --verbose                                                       Increase the verbosity of messages: 1 for normal output, 2 for more verbose output and 3 for debug
+
+Help:
+  More extensive and thorough documentation may be found at https://docs.nextcloud.com
+  

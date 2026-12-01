@@ -1,0 +1,2 @@
+# Preserve the exact official AppAPI source bytes recorded in provenance.json.
+tests/fixtures/appapi/AppAPIService-*.php whitespace=-blank-at-eol

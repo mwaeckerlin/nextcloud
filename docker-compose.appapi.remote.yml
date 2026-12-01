@@ -1,0 +1,16 @@
+# Socket-free remote engine: select this overlay instead of docker-compose.appapi.yml.
+services:
+  nextcloud-nginx:
+    networks:
+      - appapi
+
+  nextcloud-php-fpm:
+    networks:
+      - appapi
+
+  appapi-harp:
+    environment:
+      HP_FRP_DISABLE_TLS: "false"
+      HP_DOCKER_ENGINE_PORTS: ${APPAPI_DOCKER_ENGINE_PORTS:-24001-24099}
+    ports:
+      - "${APPAPI_FRP_BIND_ADDRESS:-127.0.0.1}:${APPAPI_FRP_PORT:-8782}:8782/tcp"

@@ -1,0 +1,57 @@
+# Explicit opt-in: docker compose -f docker-compose.yml -f docker-compose.appapi.yml --profile appapi up -d
+services:
+  nextcloud-nginx:
+    networks:
+      - appapi
+
+  nextcloud-php-fpm:
+    networks:
+      - appapi
+
+  appapi-harp:
+    image: mwaeckerlin/nextcloud:appapi-harp-v1.1.27
+    profiles:
+      - appapi
+    user: "65532:65532"
+    group_add:
+      - "${DOCKER_SOCKET_GID:?Set the numeric group ID of the Docker socket}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NC_INSTANCE_URL: ${APPAPI_NEXTCLOUD_URL:-https://${HOST}${WEBROOT:-}}
+      HP_SHARED_KEY_FILE: /run/secrets/nextcloud_harp_secret
+      HP_TRUSTED_PROXY_IPS: ${APPAPI_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      HP_VERBOSE_START: "0"
+      HP_EXAPP_BIND_MOUNTS_DISABLED: ${APPAPI_BIND_MOUNTS_DISABLED:-true}
+    secrets:
+      - nextcloud_harp_secret
+    volumes:
+      - harp-certs:/certs
+      - type: bind
+        source: ${DOCKER_SOCKET_PATH:-/var/run/docker.sock}
+        target: /var/run/docker.sock
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /run/harp:uid=65532,gid=65532,mode=0700
+      - /tmp:uid=65532,gid=65532,mode=1777
+    networks:
+      - appapi
+    restart: unless-stopped
+
+secrets:
+  nextcloud_harp_secret:
+    environment: NEXTCLOUD_HARP_SECRET
+
+volumes:
+  harp-certs:
+
+networks:
+  appapi:
+    name: ${APPAPI_NETWORK:-nextcloud-appapi}
+    driver_opts:
+      encrypted: 1

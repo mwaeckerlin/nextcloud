@@ -21,6 +21,8 @@ ENV PHP_FPM_HOST "nextcloud-php-fpm"
 ENV NOTIFY_PUSH_HOST "notify-push"
 # signaling server of the Talk high-performance backend behind /standalone-signaling/
 ENV TALK_SIGNALING_HOST "signaling"
+# optional AppAPI deployment daemon behind /exapps/
+ENV APPAPI_HARP_HOST "appapi-harp"
 ENV WEBROOT ""
 # seconds nginx waits for php-fpm; the variable of the legacy image
 ENV MAX_INPUT_TIME "3600"

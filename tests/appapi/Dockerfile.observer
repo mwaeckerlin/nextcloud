@@ -1,0 +1,5 @@
+FROM mwaeckerlin/nextcloud:appapi-harp
+COPY observer.py /usr/local/bin/appapi-observer.py
+EXPOSE 8088
+ENTRYPOINT ["python3", "/usr/local/bin/appapi-observer.py"]
+CMD []

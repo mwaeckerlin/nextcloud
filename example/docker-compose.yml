@@ -21,8 +21,8 @@ services:
       - --api.dashboard=true
       - --api.insecure=true
     ports:
-      - "80:80"
-      - "443:443"
+      - "${HTTP_BIND_ADDRESS:-0.0.0.0}:80:80"
+      - "${HTTPS_BIND_ADDRESS:-0.0.0.0}:443:443"
     volumes:
       - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
       - traefik-letsencrypt:/letsencrypt
@@ -31,9 +31,9 @@ services:
     restart: unless-stopped
 
   nextcloud-nginx:
-    image: mwaeckerlin/nextcloud:nginx-v1.1.15
+    image: mwaeckerlin/nextcloud:nginx-v1.1.27
     environment:
-      WEBROOT:
+      WEBROOT: ${WEBROOT:-}
       MAX_INPUT_TIME: ${MAX_INPUT_TIME:-3600}
     volumes:
       - apps:/app/custom_apps:ro
@@ -44,22 +44,34 @@ services:
       - php-network
       - collabora-network
       - traefik-nginx
+      - nginx-push
+      - nginx-signaling
 
   nextcloud-php-fpm:
-    image: mwaeckerlin/nextcloud:php-fpm-v1.1.15
+    image: mwaeckerlin/nextcloud:php-fpm-v1.1.27
     environment:
       HOST: ${HOST}
       PROTOCOL: ${PROTOCOL:-https}
-      WEBROOT: ${WEBROOT}
+      WEBROOT: ${WEBROOT:-}
       UPLOAD_MAX_FILESIZE: ${UPLOAD_MAX_FILESIZE:-8G}
       MAX_INPUT_TIME: ${MAX_INPUT_TIME:-3600}
       MEMORY_LIMIT: ${MEMORY_LIMIT:-1000M}
       MYSQL_HOST: nextcloud-db
       MYSQL_USER: nextcloud
       MYSQL_DATABASE: nextcloud
+      REDIS_HOST: redis
+      NOTIFY_PUSH_HOST: notify-push
+      NOTIFY_PUSH_ENDPOINT: ${NOTIFY_PUSH_ENDPOINT:-}
+      TALK_SIGNALING_HOST: signaling
+      TALK_SIGNALING_URL: ${TALK_SIGNALING_URL:-}
+      TURN_HOST: ${TURN_HOST:-${HOST}}
+      TURN_PORT: ${TURN_PORT:-3478}
+      TURN_PROTOCOLS: ${TURN_PROTOCOLS:-udp,tcp}
     secrets:
       - nextcloud_db_password
       - nextcloud_admin_password
+      - nextcloud_signaling_secret
+      - nextcloud_turn_secret
     volumes:
       - data:/app/data
       - config:/app/config
@@ -69,11 +81,89 @@ services:
         condition: service_started
       collabora:
         condition: service_started
+      redis:
+        condition: service_healthy
     networks:
       - php-network
       - db-network
       - smtp-network
       - collabora-network
+      - php-redis
+
+  notify-push:
+    image: mwaeckerlin/nextcloud:notify-push-v1.1.27
+    environment:
+      NEXTCLOUD_URL: http://nextcloud-nginx:8080${WEBROOT:-}
+      REDIS_URL: redis://redis
+    volumes:
+      - config:/app/config:ro
+    depends_on:
+      nextcloud-php-fpm:
+        condition: service_healthy
+    networks:
+      - nginx-push
+      - db-network
+      - php-redis
+
+  redis:
+    image: mwaeckerlin/redis
+    volumes:
+      - redis:/data
+    networks:
+      - php-redis
+
+  signaling:
+    image: mwaeckerlin/nextcloud:signaling-v1.1.27
+    environment:
+      NEXTCLOUD_URL: http://nextcloud-nginx:8080${WEBROOT:-}
+      NEXTCLOUD_PUBLIC_URL: ${PROTOCOL:-https}://${HOST}${WEBROOT:-}
+      JANUS_URL: ws://janus:8188
+      NATS_URL: nats://nats:4222
+    secrets:
+      - nextcloud_signaling_secret
+    depends_on:
+      - nats
+      - janus
+    networks:
+      - nginx-signaling
+      - signaling-nats
+      - signaling-janus
+
+  nats:
+    image: nats
+    user: "65532:65532"
+    networks:
+      - signaling-nats
+
+  janus:
+    image: mwaeckerlin/nextcloud:janus-v1.1.27
+    environment:
+      JANUS_PUBLIC_IP: ${TALK_PUBLIC_IP:-}
+      JANUS_RTP_MIN_PORT: ${JANUS_RTP_MIN_PORT:-20000}
+      JANUS_RTP_MAX_PORT: ${JANUS_RTP_MAX_PORT:-20100}
+    ports:
+      - "${TALK_BIND_ADDRESS:-0.0.0.0}:${JANUS_RTP_MIN_PORT:-20000}-${JANUS_RTP_MAX_PORT:-20100}:${JANUS_RTP_MIN_PORT:-20000}-${JANUS_RTP_MAX_PORT:-20100}/udp"
+    networks:
+      - signaling-janus
+      - talk-media
+
+  coturn:
+    image: mwaeckerlin/nextcloud:coturn-v1.1.27
+    environment:
+      TURN_REALM: ${TURN_HOST:-${HOST}}
+      TURN_EXTERNAL_IP: ${TALK_PUBLIC_IP:-}
+      TURN_LISTEN_PORT: ${TURN_LISTEN_PORT:-3478}
+      TURN_RELAY_THREADS: ${TURN_RELAY_THREADS:-2}
+      TURN_MIN_PORT: ${TURN_MIN_PORT:-49160}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-49200}
+    secrets:
+      - nextcloud_turn_secret
+    ports:
+      - "${TALK_BIND_ADDRESS:-0.0.0.0}:${TURN_PORT:-3478}:${TURN_LISTEN_PORT:-3478}/tcp"
+      - "${TALK_BIND_ADDRESS:-0.0.0.0}:${TURN_PORT:-3478}:${TURN_LISTEN_PORT:-3478}/udp"
+      - "${TALK_BIND_ADDRESS:-0.0.0.0}:${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49200}:${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49200}/udp"
+    networks:
+      - talk-media
 
   smtp-relay:
     image: mwaeckerlin/smtp-relay
@@ -96,7 +186,8 @@ services:
       traefik-nginx:
 
   nextcloud-db:
-    image: mariadb:11.8
+    image: mariadb:latest
+    command: --innodb-log-file-size=256M
     environment:
       MYSQL_DATABASE: nextcloud
       MYSQL_USER: nextcloud
@@ -121,6 +212,10 @@ secrets:
     environment: NEXTCLOUD_DB_PASSWORD
   nextcloud_admin_password:
     environment: NEXTCLOUD_ADMIN_PASSWORD
+  nextcloud_signaling_secret:
+    environment: NEXTCLOUD_SIGNALING_SECRET
+  nextcloud_turn_secret:
+    environment: NEXTCLOUD_TURN_SECRET
 
 volumes:
   traefik-letsencrypt:
@@ -128,6 +223,7 @@ volumes:
   config:
   apps:
   db:
+  redis:
 
 networks:
   traefik-nginx:
@@ -143,5 +239,23 @@ networks:
     driver_opts:
       encrypted: 1
   collabora-network:
+    driver_opts:
+      encrypted: 1
+  php-redis:
+    driver_opts:
+      encrypted: 1
+  nginx-push:
+    driver_opts:
+      encrypted: 1
+  nginx-signaling:
+    driver_opts:
+      encrypted: 1
+  signaling-nats:
+    driver_opts:
+      encrypted: 1
+  signaling-janus:
+    driver_opts:
+      encrypted: 1
+  talk-media:
     driver_opts:
       encrypted: 1

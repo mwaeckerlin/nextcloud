@@ -1,0 +1,360 @@
+"""Keep one real browser for Janus forwarding and an authenticated Talk call."""
+
+import base64
+import ipaddress
+import json
+from pathlib import Path
+import re
+import secrets
+import socket
+import sys
+from urllib.parse import quote, urlsplit
+
+from playwright.sync_api import sync_playwright
+
+
+DIRECTORY = Path(__file__).resolve().parent
+
+
+class ProbeError(RuntimeError):
+    pass
+
+
+def private_endpoint(value, schemes):
+    parts = urlsplit(value)
+    if parts.scheme not in schemes or not parts.hostname or parts.username or parts.password:
+        raise ProbeError('The media test requires a private fixture endpoint without credentials in its URL')
+    addresses = {result[4][0] for result in socket.getaddrinfo(parts.hostname, parts.port)}
+    if not addresses or any(not (ipaddress.ip_address(address).is_private
+                                 or ipaddress.ip_address(address).is_loopback) for address in addresses):
+        raise ProbeError('The media test refuses an endpoint outside the private fixture networks')
+    return parts
+
+
+def fixture_from(path):
+    fixture = json.loads(path.read_text(encoding='utf-8'))
+    if fixture.get('isolated') is not True or not fixture.get('owner') or not fixture.get('compose_project'):
+        raise ProbeError('The media test requires an explicitly isolated, attributed Compose fixture')
+    private_endpoint(fixture['nc_url'], {'http', 'https'})
+    private_endpoint(fixture['janus_url'], {'ws', 'wss'})
+    if not fixture.get('janus_ips'):
+        raise ProbeError('The media test requires the inspected IP addresses of its Janus container')
+    advertised = fixture.get('janus_advertised_ips', [])
+    if not isinstance(advertised, list):
+        raise ProbeError('The configured Janus media addresses must be an explicit list')
+    try:
+        if any(not isinstance(address, str) or '%' in address for address in advertised + fixture['janus_ips']):
+            raise ValueError('Media addresses must be unscoped numeric strings')
+        advertised = [str(ipaddress.ip_address(address)) for address in advertised]
+        media = [ipaddress.ip_address(address) for address in fixture['janus_ips']]
+    except (TypeError, ValueError) as error:
+        raise ProbeError('The configured Janus media addresses must be numeric IPv4 or IPv6 addresses') from error
+    if not set(advertised).issubset({str(address) for address in media}):
+        raise ProbeError('An advertised Janus address is missing from the inspected media address list')
+    for address in media:
+        if not address.is_private and str(address) not in advertised:
+            raise ProbeError('A public Janus media address must be explicitly configured by its owned container')
+    fixture['janus_ips'] = [str(address) for address in media]
+    fixture['janus_advertised_ips'] = advertised
+    output = Path(fixture.get('output_directory', '/tmp/talk-media-results')).resolve()
+    if not output.is_relative_to('/tmp') or output == Path('/tmp'):
+        raise ProbeError('Media screenshots and results must remain in their private temporary directory')
+    output.mkdir(parents=True, exist_ok=True)
+    fixture['output_directory'] = output
+    fixture['nc_url'] = fixture['nc_url'].rstrip('/')
+    fixture['timeout_ms'] = int(fixture.get('timeout_ms', 120000))
+    if fixture['timeout_ms'] <= 0:
+        raise ProbeError('The media deadline must be positive')
+    return fixture
+
+
+INSTRUMENT_PEERS = """(forceRelay = false) => {
+  const NativePeerConnection = window.RTCPeerConnection
+  window.__talkMediaPeers = []
+  window.RTCPeerConnection = class extends NativePeerConnection {
+    constructor(...args) {
+      if (forceRelay) args[0] = { ...(args[0] ?? {}), iceTransportPolicy: 'relay' }
+      super(...args)
+      window.__talkMediaPeers.push(this)
+    }
+    setConfiguration(configuration) {
+      super.setConfiguration(forceRelay ? { ...configuration, iceTransportPolicy: 'relay' } : configuration)
+    }
+  }
+}"""
+
+TALK_STATS = """async expected => {
+  const result = { sentBytes: 0, receivedBytes: 0, receivedSamples: 0, audioEnergy: 0,
+    sentVideoBytes: 0, receivedVideoBytes: 0, framesDecoded: 0, remoteAddresses: [], localCandidateTypes: [] }
+  for (const peer of window.__talkMediaPeers ?? []) {
+    if (peer.connectionState !== 'connected') continue
+    const report = await peer.getStats()
+    const values = [...report.values()]
+    const selected = values.filter(stat => stat.type === 'transport' && stat.selectedCandidatePairId)
+      .map(stat => report.get(stat.selectedCandidatePairId))
+    const pairs = selected.length ? selected : values.filter(stat => stat.type === 'candidate-pair' && stat.nominated && stat.state === 'succeeded')
+    const remote = pairs.map(pair => report.get(pair.remoteCandidateId))
+      .map(candidate => candidate?.address ?? candidate?.ip).filter(Boolean)
+    if (!remote.some(address => expected.includes(address))) continue
+    result.remoteAddresses.push(...remote)
+    result.localCandidateTypes.push(...pairs.map(pair => report.get(pair.localCandidateId)?.candidateType).filter(Boolean))
+    values.filter(stat => stat.kind === 'audio').forEach(stat => {
+      stat.type === 'outbound-rtp' && (result.sentBytes += stat.bytesSent ?? 0)
+      if (stat.type === 'inbound-rtp') {
+        result.receivedBytes += stat.bytesReceived ?? 0
+        result.receivedSamples += stat.totalSamplesReceived ?? 0
+        result.audioEnergy += stat.totalAudioEnergy ?? 0
+      }
+    })
+    values.filter(stat => stat.kind === 'video').forEach(stat => {
+      stat.type === 'outbound-rtp' && (result.sentVideoBytes += stat.bytesSent ?? 0)
+      if (stat.type === 'inbound-rtp') {
+        result.receivedVideoBytes += stat.bytesReceived ?? 0
+        result.framesDecoded += stat.framesDecoded ?? 0
+      }
+    })
+  }
+  return result
+}"""
+
+
+def ocs(context, method, url, form=None, absent_ok=False):
+    response = context.fetch(url, method=method, form=form,
+                             headers={'OCS-APIRequest': 'true', 'Accept': 'application/json'})
+    if absent_ok and response.status == 404:
+        return None
+    if not response.ok:
+        raise ProbeError(f'The isolated Nextcloud fixture rejected {method} with HTTP {response.status}')
+    try:
+        document = response.json()['ocs']
+    except (ValueError, KeyError, TypeError) as error:
+        raise ProbeError('Nextcloud returned no OCS result for the media fixture') from error
+    if document['meta'].get('statuscode') not in (100, 200, 201):
+        raise ProbeError(f"The media fixture returned OCS status {document['meta'].get('statuscode')}")
+    return document.get('data')
+
+
+class BrowserWorker:
+    def __init__(self, fixture, playwright):
+        self.fixture = fixture
+        self.playwright = playwright
+        self.redactions = [fixture['admin_password'], base64.b64encode(
+            f"{fixture['admin_user']}:{fixture['admin_password']}".encode()).decode()]
+        self.browser = playwright.chromium.launch(args=[
+            '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+            '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling',
+            '--disable-renderer-backgrounding',
+            '--unsafely-treat-insecure-origin-as-secure=' + fixture['nc_url'],
+        ])
+
+    def context(self):
+        # Browser viewports are physical pixels in Playwright's API.
+        return self.browser.new_context(permissions=['microphone', 'camera'], locale='en-US',
+                                        viewport={'width': 1440, 'height': 1000})
+
+    def janus(self):
+        context = self.context()
+        page = context.new_page()
+        try:
+            page.route('http://127.0.0.1/media-client', lambda route: route.fulfill(
+                content_type='text/html', body='<!doctype html><html lang="en"><title>Janus audio and video client</title><body></body></html>'))
+            page.goto('http://127.0.0.1/media-client')
+            page.add_script_tag(path=str(DIRECTORY / 'janus_client.js'))
+            measurement = page.evaluate('settings => window.runJanusMediaProbe(settings)',
+                                        {'url': self.fixture['janus_url'], 'timeout': self.fixture['timeout_ms']})
+            if not all(measurement.get(name, 0) > 0 for name in
+                       ('sentBytes', 'receivedBytes', 'receivedSamples', 'audioEnergy',
+                        'sentVideoBytes', 'receivedVideoBytes', 'framesDecoded')):
+                raise ProbeError('Janus did not deliver non-silent decoded audio and decoded video from publisher to subscriber')
+            return measurement
+        except Exception:
+            page.screenshot(path=str(self.fixture['output_directory'] / 'janus-failure.png'), full_page=True)
+            raise
+        finally:
+            context.close()
+
+    def login(self, page, username, password):
+        page.goto(self.fixture['nc_url'] + '/index.php/login', wait_until='domcontentloaded')
+        page.locator('input[name="user"]').fill(username)
+        page.locator('input[name="password"]').fill(password)
+        page.locator('button[type="submit"]').click()
+        page.wait_for_url(lambda address: '/login' not in address, timeout=self.fixture['timeout_ms'])
+        wizard = page.locator('#firstrunwizard')
+        if wizard.count() and wizard.is_visible():
+            wizard.focus()
+            page.keyboard.press('Escape')
+            wizard.wait_for(state='hidden', timeout=self.fixture['timeout_ms'])
+
+    def join(self, page):
+        initial = page.get_by_role('button', name=re.compile(r'^(Start|Join)( this)? call\b')).first
+        initial.wait_for(state='visible', timeout=self.fixture['timeout_ms'])
+        initial.click()
+        page.wait_for_function("""() => [...document.querySelectorAll('.media-settings, button')].some(element =>
+            element.getClientRects().length && (element.matches('.media-settings')
+              || /^(Leave|End) call\\b/.test(element.getAttribute('aria-label') || element.innerText.trim())))""",
+                               timeout=self.fixture['timeout_ms'])
+        preview = page.locator('.media-settings').get_by_role(
+            'button', name=re.compile(r'^(Start|Join)( this)? call\b')).first
+        if preview.count() and preview.is_visible():
+            preview.click()
+        page.get_by_role('button', name=re.compile(r'^(Leave|End) call\b')).first.wait_for(
+            state='visible', timeout=self.fixture['timeout_ms'])
+        unmute = page.get_by_role('button', name=re.compile(
+            r'(Enable|Unmute|Turn on).*microphone|microphone.*\bon\b', re.IGNORECASE)).first
+        if unmute.count() and unmute.is_visible():
+            unmute.click()
+        enable_video = page.get_by_role('button', name=re.compile(r'^Enable video(?:$|[ .(])')).first
+        if enable_video.count() and enable_video.is_visible():
+            enable_video.click()
+        page.get_by_role('button', name='Disable video', exact=True).first.wait_for(
+            state='visible', timeout=self.fixture['timeout_ms'])
+
+    def stats(self, page):
+        return page.evaluate(TALK_STATS, self.fixture['janus_ips'])
+
+    def audible(self, page, relay=False):
+        page.wait_for_function('''async settings => {
+            const measured = await (''' + TALK_STATS + ''')(settings.janus_ips)
+            return measured.sentBytes > 0 && measured.receivedBytes > 0
+              && measured.receivedSamples > 0 && measured.audioEnergy > 0
+              && measured.sentVideoBytes > 0 && measured.receivedVideoBytes > 0 && measured.framesDecoded > 0
+              && (!settings.relay || (measured.localCandidateTypes.length > 0
+                && measured.localCandidateTypes.every(kind => kind === 'relay')))
+        }''', arg={'janus_ips': self.fixture['janus_ips'], 'relay': relay}, timeout=self.fixture['timeout_ms'])
+        return self.stats(page)
+
+    def talk(self, relay=False):
+        variant = 'talk-relay' if relay else 'talk'
+        base = self.fixture['nc_url']
+        admin = self.playwright.request.new_context(http_credentials={
+            'username': self.fixture['admin_user'], 'password': self.fixture['admin_password'], 'send': 'always'})
+        suffix = secrets.token_hex(8)
+        users = [('media-a-' + suffix, secrets.token_urlsafe(32) + 'Aa1!'),
+                 ('media-b-' + suffix, secrets.token_urlsafe(32) + 'Aa1!')]
+        self.redactions.extend(password for _, password in users)
+        contexts = []
+        pages = []
+        room = None
+        user_api = None
+        outcomes = []
+        cleanup_errors = []
+        created_users = []
+        try:
+            for username, password in users:
+                ocs(admin, 'POST', base + '/ocs/v1.php/cloud/users',
+                    {'userid': username, 'password': password})
+                created_users.append(username)
+                ocs(admin, 'PUT', base + '/ocs/v1.php/cloud/users/' + quote(username, safe=''),
+                    {'key': 'language', 'value': 'en'})
+            user_api = self.playwright.request.new_context(http_credentials={
+                'username': users[0][0], 'password': users[0][1], 'send': 'always'})
+            room = ocs(user_api, 'POST', base + '/ocs/v2.php/apps/spreed/api/v4/room',
+                       {'roomType': '2', 'roomName': 'Media verification ' + suffix})['token']
+            ocs(user_api, 'POST', base + '/ocs/v2.php/apps/spreed/api/v4/room/' + room + '/participants',
+                {'newParticipant': users[1][0], 'source': 'users'})
+            handshakes = set()
+            for participant, (username, password) in enumerate(users):
+                context = self.context()
+                context.add_init_script('(' + INSTRUMENT_PEERS + ')(' + json.dumps(relay) + ')')
+                contexts.append(context)
+                page = context.new_page()
+                page.set_default_timeout(self.fixture['timeout_ms'])
+                pages.append(page)
+
+                def observe(socket, participant=participant):
+                    if '/standalone-signaling/' not in socket.url:
+                        return
+
+                    def received(payload):
+                        try:
+                            frame = json.loads(payload)
+                        except (ValueError, TypeError):
+                            return
+                        hello = frame.get('hello', {})
+                        if frame.get('type') == 'hello' and 'mcu' in hello.get('server', {}).get('features', []):
+                            handshakes.add(participant)
+
+                    socket.on('framereceived', received)
+
+                page.on('websocket', observe)
+                self.login(page, username, password)
+                page.goto(base + '/index.php/call/' + room, wait_until='domcontentloaded')
+            for page in pages:
+                self.join(page)
+            for index, page in enumerate(pages):
+                measured = self.audible(page, relay=relay)
+                if relay and (not measured.get('localCandidateTypes') or set(measured['localCandidateTypes']) != {'relay'}):
+                    raise ProbeError('Both Talk participants must select a real TURN relay candidate')
+                outcomes.append(measured)
+                page.screenshot(path=str(self.fixture['output_directory'] / f'{variant}-participant-{index + 1}.png'), full_page=True)
+            if len(handshakes) < 2:
+                raise ProbeError('Both Talk users must authenticate to the external signaling server with its media gateway enabled')
+            for page in pages:
+                page.get_by_role('button', name=re.compile(r'^(Leave|End) call\b')).first.click()
+                page.wait_for_function("""() => (window.__talkMediaPeers ?? []).every(peer =>
+                    !['connected', 'connecting'].includes(peer.connectionState))""",
+                                       timeout=self.fixture['timeout_ms'])
+            return {'participants': outcomes, 'authenticatedMediaHandshakes': len(handshakes), 'relayRequired': relay}
+        except Exception:
+            for index, page in enumerate(pages):
+                page.screenshot(path=str(self.fixture['output_directory'] / f'{variant}-failure-{index + 1}.png'), full_page=True)
+            raise
+        finally:
+            for context in contexts:
+                context.close()
+            if room is not None and user_api is not None:
+                try:
+                    ocs(user_api, 'DELETE', base + '/ocs/v2.php/apps/spreed/api/v4/room/' + room, absent_ok=True)
+                except Exception as error:
+                    cleanup_errors.append(str(error))
+            if user_api is not None:
+                user_api.dispose()
+            for username in created_users:
+                try:
+                    ocs(admin, 'DELETE', base + '/ocs/v1.php/cloud/users/' + quote(username, safe=''), absent_ok=True)
+                except Exception as error:
+                    cleanup_errors.append(str(error))
+            admin.dispose()
+            if cleanup_errors:
+                raise ProbeError('The owned Talk fixture could not be completely removed: ' + '; '.join(cleanup_errors))
+
+    def close(self):
+        self.browser.close()
+
+    def redact(self, text):
+        for value in self.redactions:
+            text = text.replace(value, '[synthetic credential]')
+        return text
+
+
+def main(arguments):
+    if len(arguments) != 1:
+        raise ProbeError('Pass the isolated fixture JSON file to the media worker')
+    fixture = fixture_from(Path(arguments[0]))
+    with sync_playwright() as playwright:
+        worker = BrowserWorker(fixture, playwright)
+        try:
+            print(json.dumps({'ready': True}), flush=True)
+            for line in sys.stdin:
+                command = json.loads(line)
+                selected = command.get('case')
+                if selected == 'close':
+                    break
+                try:
+                    if selected not in ('janus', 'talk', 'talk-relay'):
+                        raise ProbeError('The media case must be janus, talk or talk-relay')
+                    result = worker.talk(relay=True) if selected == 'talk-relay' else getattr(worker, selected)()
+                    print(json.dumps({'case': selected, 'passed': True, 'measurement': result}), flush=True)
+                except Exception as error:
+                    print(json.dumps({'case': selected, 'passed': False,
+                                      'error': worker.redact(type(error).__name__ + ': ' + str(error))}), flush=True)
+        finally:
+            worker.close()
+
+
+if __name__ == '__main__':
+    try:
+        main(sys.argv[1:])
+    except Exception as error:
+        print(json.dumps({'ready': False, 'error': type(error).__name__}), flush=True)
+        raise SystemExit(1)

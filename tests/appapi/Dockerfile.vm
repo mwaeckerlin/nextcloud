@@ -1,0 +1,32 @@
+ARG GUEST_PLATFORM=linux/amd64
+FROM --platform=${GUEST_PLATFORM} docker:dind AS docker
+RUN apk add --no-cache dnsmasq mkinitfs
+FROM --platform=${GUEST_PLATFORM} ghcr.io/nextcloud/nextcloud-appapi-harp:release AS harp
+
+FROM alpine:latest AS build
+RUN apk add --no-cache e2fsprogs mkinitfs python3 squashfs-tools
+COPY --from=docker / /guest
+COPY --from=harp /usr/local/bin/frpc /guest/usr/local/bin/frpc
+COPY --chmod=755 guest-init /guest/fixture-init
+ADD https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/netboot/vmlinuz-virt /out/vmlinuz
+ADD https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/netboot/modloop-virt /out/modloop
+RUN unsquashfs -d /modules /out/modloop
+RUN mkdir -p /guest/lib/modules
+RUN cp -a /modules/modules/. /guest/lib/modules/
+COPY build-initramfs.py /build-initramfs.py
+RUN python3 /build-initramfs.py /out/vmlinuz /guest /out/initramfs
+RUN truncate -s 2G /out/docker.ext4
+RUN mke2fs -F -t ext4 -d /guest /out/docker.ext4
+RUN chown 65532:65532 /out/docker.ext4
+
+FROM alpine:latest
+RUN apk add --no-cache python3 qemu-system-x86_64
+COPY --from=build --chmod=644 /out/vmlinuz /vm/vmlinuz
+COPY --from=build --chmod=644 /out/initramfs /vm/initramfs
+RUN chmod 755 /vm
+COPY --from=build --chown=65532:65532 /out/docker.ext4 /data/docker.ext4
+COPY vm-launch.py /usr/local/bin/appapi-vm-launch.py
+USER 65532:65532
+VOLUME ["/data"]
+ENTRYPOINT ["python3", "/usr/local/bin/appapi-vm-launch.py"]
+CMD []

@@ -4,9 +4,9 @@ services:
       file: ./nginx/docker-compose.yml
       service: nextcloud-nginx
     ports:
-      - "${NEXTCLOUD_HTTP_PORT:-8824}:8080"
+      - "${NEXTCLOUD_BIND_ADDRESS:-0.0.0.0}:${NEXTCLOUD_HTTP_PORT:-8824}:8080"
     environment:
-      WEBROOT: ${WEBROOT}
+      WEBROOT: ${WEBROOT:-}
       MAX_INPUT_TIME: ${MAX_INPUT_TIME:-3600}
     volumes:
       - apps:/app/custom_apps:ro
@@ -17,6 +17,7 @@ services:
       - nxinx-php
       - nginx-collabora
       - nginx-push
+      - nginx-signaling
 
   nextcloud-php-fpm:
     extends:
@@ -25,7 +26,7 @@ services:
     environment:
       HOST: ${HOST:-localhost:${NEXTCLOUD_HTTP_PORT:-8824}}
       PROTOCOL: ${PROTOCOL:-http}
-      WEBROOT: ${WEBROOT}
+      WEBROOT: ${WEBROOT:-}
       UPLOAD_MAX_FILESIZE: ${UPLOAD_MAX_FILESIZE:-8G}
       MAX_INPUT_TIME: ${MAX_INPUT_TIME:-3600}
       MEMORY_LIMIT: ${MEMORY_LIMIT:-1000M}
@@ -34,9 +35,16 @@ services:
       LOG_MAX_SIZE: ${LOG_MAX_SIZE:-100M}
       NOTIFY_PUSH_HOST: notify-push
       NOTIFY_PUSH_ENDPOINT: ${NOTIFY_PUSH_ENDPOINT:-}
+      TALK_SIGNALING_HOST: signaling
+      TALK_SIGNALING_URL: ${TALK_SIGNALING_URL:-}
+      TURN_HOST: ${TURN_HOST:-${HOST:-localhost}}
+      TURN_PORT: ${TURN_PORT:-3478}
+      TURN_PROTOCOLS: ${TURN_PROTOCOLS:-udp,tcp}
     secrets:
       - nextcloud_db_password
       - nextcloud_admin_password
+      - nextcloud_signaling_secret
+      - nextcloud_turn_secret
     volumes:
       - data:/app/data
       - config:/app/config
@@ -83,6 +91,94 @@ services:
     networks:
       - php-redis
 
+  signaling:
+    extends:
+      file: ./signaling/docker-compose.yml
+      service: signaling
+    environment:
+      NEXTCLOUD_URL: http://nextcloud-nginx:8080${WEBROOT:-}
+      NEXTCLOUD_PUBLIC_URL: ${PROTOCOL:-http}://${HOST:-localhost:${NEXTCLOUD_HTTP_PORT:-8824}}${WEBROOT:-}
+      JANUS_URL: ws://janus:8188
+      NATS_URL: nats://nats:4222
+    secrets:
+      - nextcloud_signaling_secret
+    depends_on:
+      - nats
+      - janus
+    networks:
+      - nginx-signaling
+      - signaling-nats
+      - signaling-janus
+
+  nats:
+    image: nats
+    user: "65532:65532"
+    networks:
+      - signaling-nats
+
+  janus:
+    extends:
+      file: ./janus/docker-compose.yml
+      service: janus
+    environment:
+      JANUS_PUBLIC_IP: ${TALK_PUBLIC_IP:-}
+      JANUS_RTP_MIN_PORT: ${JANUS_RTP_MIN_PORT:-20000}
+      JANUS_RTP_MAX_PORT: ${JANUS_RTP_MAX_PORT:-20100}
+    ports:
+      - "${TALK_BIND_ADDRESS:-0.0.0.0}:${JANUS_RTP_MIN_PORT:-20000}-${JANUS_RTP_MAX_PORT:-20100}:${JANUS_RTP_MIN_PORT:-20000}-${JANUS_RTP_MAX_PORT:-20100}/udp"
+    networks:
+      - signaling-janus
+      - talk-media
+
+  coturn:
+    extends:
+      file: ./coturn/docker-compose.yml
+      service: coturn
+    environment:
+      TURN_REALM: ${TURN_HOST:-${HOST:-localhost}}
+      TURN_EXTERNAL_IP: ${TALK_PUBLIC_IP:-}
+      TURN_LISTEN_PORT: ${TURN_LISTEN_PORT:-3478}
+      TURN_RELAY_THREADS: ${TURN_RELAY_THREADS:-2}
+      TURN_MIN_PORT: ${TURN_MIN_PORT:-49160}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-49200}
+    secrets:
+      - nextcloud_turn_secret
+    ports:
+      - "${TALK_BIND_ADDRESS:-0.0.0.0}:${TURN_PORT:-3478}:${TURN_LISTEN_PORT:-3478}/tcp"
+      - "${TALK_BIND_ADDRESS:-0.0.0.0}:${TURN_PORT:-3478}:${TURN_LISTEN_PORT:-3478}/udp"
+      - "${TALK_BIND_ADDRESS:-0.0.0.0}:${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49200}:${TURN_MIN_PORT:-49160}-${TURN_MAX_PORT:-49200}/udp"
+    networks:
+      - talk-media
+
+  appapi-harp:
+    extends:
+      file: ./appapi-harp/docker-compose.yml
+      service: appapi-harp
+    profiles:
+      - appapi
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NC_INSTANCE_URL: ${APPAPI_NEXTCLOUD_URL:-${PROTOCOL:-http}://${HOST:-localhost:${NEXTCLOUD_HTTP_PORT:-8824}}${WEBROOT:-}}
+      HP_SHARED_KEY_FILE: /run/secrets/nextcloud_harp_secret
+      HP_TRUSTED_PROXY_IPS: ${APPAPI_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      HP_VERBOSE_START: "0"
+      HP_EXAPP_BIND_MOUNTS_DISABLED: ${APPAPI_BIND_MOUNTS_DISABLED:-true}
+    secrets:
+      - nextcloud_harp_secret
+    volumes:
+      - harp-certs:/certs
+    tmpfs:
+      - /run/harp:uid=65532,gid=65532,mode=0700
+      - /tmp:uid=65532,gid=65532,mode=1777
+    networks:
+      - appapi
+    restart: unless-stopped
+
   smtp-relay:
     image: mwaeckerlin/smtp-relay
     networks:
@@ -102,10 +198,7 @@ services:
       - php-collabora
 
   nextcloud-db:
-    # the newest MariaDB that Nextcloud 32 to 35 support; with a newer one
-    # the admin overview warns about the database version, and
-    # create-branches.sh sets 11.4 for Nextcloud 30 and 31
-    image: mariadb:11.8
+    image: mariadb:latest
     # 96M of the image are below the 128M the database checks of the admin
     # overview ask for; 256M is the value they recommend
     command: --innodb-log-file-size=256M
@@ -135,6 +228,12 @@ secrets:
   nextcloud_admin_password:
     environment: NEXTCLOUD_ADMIN_PASSWORD
     #external: true
+  nextcloud_signaling_secret:
+    environment: NEXTCLOUD_SIGNALING_SECRET
+  nextcloud_turn_secret:
+    environment: NEXTCLOUD_TURN_SECRET
+  nextcloud_harp_secret:
+    environment: NEXTCLOUD_HARP_SECRET
 
 volumes:
   data:
@@ -142,6 +241,7 @@ volumes:
   apps:
   db:
   redis:
+  harp-certs:
 
 
 networks:
@@ -164,5 +264,21 @@ networks:
     driver_opts:
       encrypted: 1
   nginx-push:
+    driver_opts:
+      encrypted: 1
+  nginx-signaling:
+    driver_opts:
+      encrypted: 1
+  signaling-nats:
+    driver_opts:
+      encrypted: 1
+  signaling-janus:
+    driver_opts:
+      encrypted: 1
+  talk-media:
+    driver_opts:
+      encrypted: 1
+  appapi:
+    name: ${APPAPI_NETWORK:-nextcloud-appapi}
     driver_opts:
       encrypted: 1

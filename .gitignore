@@ -1,1 +1,4 @@
 .env
+.test-results/
+__pycache__/
+build/
