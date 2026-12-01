@@ -37,9 +37,9 @@ on:
         type: boolean
         default: false
 
-# one run per branch at a time; a push cancels the running pipeline of an earlier commit of the same branch
+# one run per branch at a time; a push cancels the running pipeline of an earlier commit of the same branch, never a run started by hand
 concurrency:
-  group: docker-${{ github.ref_name }}
+  group: docker-${{ github.ref_name }}${{ github.event_name == 'workflow_dispatch' && github.actor != 'github-actions[bot]' && format('-manual-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
