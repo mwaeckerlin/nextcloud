@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-01 **1.1.28**
+    - A push cancels the running pipeline of an earlier commit of the same branch
+
 - 2026-12-01 **1.1.27**
     - Nextcloud can offer a login with an OpenID Connect identity provider beside the normal login, or as the only login with the login form kept at `login?direct=1`; the provider, its client secret file, user ID mode and group provisioning are set by variables and apply at the next start.
     - Local setup instructions create the credentials file with private permissions and distinguish Compose secret files from Swarm secrets and the existing installation paths.

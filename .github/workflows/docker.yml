@@ -37,8 +37,10 @@ on:
         type: boolean
         default: false
 
-# one run per branch at a time; a branch never cancels the run of another
-concurrency: docker-${{ github.ref_name }}
+# one run per branch at a time; a push cancels the running pipeline of an earlier commit of the same branch
+concurrency:
+  group: docker-${{ github.ref_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   docker:
