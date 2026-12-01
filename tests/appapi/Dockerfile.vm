@@ -1,11 +1,14 @@
 ARG GUEST_PLATFORM=linux/amd64
 FROM --platform=${GUEST_PLATFORM} docker:dind AS docker
-RUN apk add --no-cache dnsmasq mkinitfs
 FROM --platform=${GUEST_PLATFORM} ghcr.io/nextcloud/nextcloud-appapi-harp:release AS harp
 
 FROM alpine:latest AS build
 RUN apk add --no-cache e2fsprogs mkinitfs python3 squashfs-tools
 COPY --from=docker / /guest
+# The guest packages are unpacked from the build stage, which runs on the host
+# architecture: a RUN inside the amd64 guest root fails with an exec format
+# error on an arm64 host.
+RUN apk add --root /guest --arch x86_64 --no-scripts --no-cache --keys-dir /guest/etc/apk/keys --repositories-file /guest/etc/apk/repositories dnsmasq mkinitfs
 COPY --from=harp /usr/local/bin/frpc /guest/usr/local/bin/frpc
 COPY --chmod=755 guest-init /guest/fixture-init
 ADD https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/netboot/vmlinuz-virt /out/vmlinuz

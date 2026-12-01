@@ -99,6 +99,18 @@ class RuntimeImagePreparation(unittest.TestCase):
                              {'mwaeckerlin/nextcloud:office-test', 'mwaeckerlin/nextcloud:talk-media-test'})
             self.assertEqual(current['components'], record['components'])
 
+    def test_vm_guest_stages_run_no_command_of_the_guest_architecture(self):
+        # A RUN inside a stage of the guest platform needs emulation on a host of
+        # another architecture and fails there with an exec format error.
+        guest_stage = False
+        runs = []
+        for line in (ROOT / 'tests/appapi/Dockerfile.vm').read_text().splitlines():
+            if line.startswith('FROM '):
+                guest_stage = '--platform=${GUEST_PLATFORM}' in line
+            elif guest_stage and line.startswith('RUN '):
+                runs.append(line)
+        self.assertEqual(runs, [])
+
     def test_vm_replacement_retains_only_current_active_images_and_historical_evidence(self):
         with tempfile.TemporaryDirectory(prefix='nextcloud-runtime-vm-replacement-') as folder:
             root, fake = self.fixture(folder)

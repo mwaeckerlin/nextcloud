@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-01 **1.1.30**
+    - The AppAPI test VM image builds on an arm64 runner: the guest packages `dnsmasq` and `mkinitfs` are unpacked from the build stage of the host architecture instead of running `apk` inside the amd64 guest, which failed there with an exec format error.
+
 - 2026-12-01 **1.1.29**
     - A push never cancels a run that a person started by hand
 
