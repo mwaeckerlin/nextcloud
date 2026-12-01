@@ -146,17 +146,25 @@ class BrowserWorker:
             '--disable-renderer-backgrounding',
             # the container has the default 64 MB of shared memory, too little for decoded video
             '--disable-dev-shm-usage',
+            # a newer Chromium asks for permission before a page reaches an address of the local network
+            '--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,'
+            'PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults',
             '--unsafely-treat-insecure-origin-as-secure=' + fixture['nc_url'],
         ])
 
     def context(self):
-        # Browser viewports are physical pixels in Playwright's API.
+        # Browser viewports are physical pixels in Playwright's API. The headless browser names itself
+        # HeadlessChrome, which Talk reports as an unsupported browser and covers the call button with.
+        agent = ('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/'
+                 + self.browser.version + ' Safari/537.36')
         return self.browser.new_context(permissions=['microphone', 'camera'], locale='en-US',
-                                        viewport={'width': 1440, 'height': 1000})
+                                        viewport={'width': 1440, 'height': 1000}, user_agent=agent)
 
     def janus(self):
         context = self.context()
         page = context.new_page()
+        console = []
+        page.on('console', lambda message: console.append(message.text))
         try:
             page.route('http://127.0.0.1/media-client', lambda route: route.fulfill(
                 content_type='text/html', body='<!doctype html><html lang="en"><title>Janus audio and video client</title><body></body></html>'))
@@ -169,9 +177,13 @@ class BrowserWorker:
                         'sentVideoBytes', 'receivedVideoBytes', 'framesDecoded')):
                 raise ProbeError('Janus did not deliver non-silent decoded audio and decoded video from publisher to subscriber')
             return measurement
-        except Exception:
-            page.screenshot(path=str(self.fixture['output_directory'] / 'janus-failure.png'), full_page=True)
-            raise
+        except Exception as error:
+            try:
+                page.screenshot(path=str(self.fixture['output_directory'] / 'janus-failure.png'), full_page=True)
+            except Exception:
+                pass
+            raise ProbeError(str(error).splitlines()[0] + ' | console of the browser: '
+                             + ' || '.join(console[-8:])) from error
         finally:
             context.close()
 

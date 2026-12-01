@@ -62,14 +62,14 @@ def run(playwright, browser, settings):
         # is hidden, so the user closes it with Escape, and the wizard stores that
         # it was seen; this happens before Collabora takes the keyboard focus
         try:
-            page.wait_for_selector('#firstrunwizard', state='visible', timeout=15_000)
+            page.wait_for_selector('#firstrunwizard[role="dialog"]', state='visible', timeout=15_000)
         except Exception:
             pass
         else:
-            page.locator('#firstrunwizard').focus()
+            page.locator('#firstrunwizard[role="dialog"]').focus()
             page.keyboard.press('Escape')
             try:
-                page.wait_for_selector('#firstrunwizard', state='detached', timeout=15_000)
+                page.wait_for_selector('#firstrunwizard[role="dialog"]', state='detached', timeout=15_000)
             except Exception:
                 # the route the close of the wizard calls, then the page again
                 status = page.evaluate("""async () => (await fetch(OC.generateUrl('/apps/firstrunwizard/wizard'),
@@ -77,7 +77,7 @@ def run(playwright, browser, settings):
                 print(f'office: the first-run wizard did not close on Escape; its close route answered {status}')
                 page.reload(wait_until='domcontentloaded')
                 page.wait_for_timeout(5000)
-                if page.locator('#firstrunwizard').is_visible():
+                if page.locator('#firstrunwizard[role="dialog"]').is_visible():
                     fail(page, 'the first-run wizard of Nextcloud stays open after Escape and its close route')
 
         # the page loads Collabora into an iframe, so its load event can take

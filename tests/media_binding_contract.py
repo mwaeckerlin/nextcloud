@@ -546,6 +546,9 @@ class MediaPageBoundary:
     def route(self, *arguments):
         pass
 
+    def on(self, *arguments):
+        pass
+
     def goto(self, *arguments):
         pass
 
@@ -595,7 +598,9 @@ class MediaVideo(unittest.TestCase):
 
     def worker(self, page):
         context = MediaContextBoundary(page)
-        browser = SimpleNamespace(new_context=lambda **kwargs: context, close=lambda: None)
+        self.context_arguments = []
+        browser = SimpleNamespace(version='139.0.7258.5', close=lambda: None,
+                                  new_context=lambda **kwargs: self.context_arguments.append(kwargs) or context)
         playwright = SimpleNamespace(chromium=SimpleNamespace(launch=lambda **kwargs: browser))
         fixture = {'admin_user': 'isolated-video-admin', 'admin_password': 'isolated-video-password',
                    'nc_url': 'http://127.0.0.1:8824', 'janus_url': 'ws://172.19.0.5:8188',
@@ -609,6 +614,16 @@ class MediaVideo(unittest.TestCase):
 
     def video(self, frames=24):
         return {**self.audio(), 'sentVideoBytes': 8000, 'receivedVideoBytes': 7500, 'framesDecoded': frames}
+
+    def test_the_browser_context_names_a_regular_chrome_for_talk_and_the_janus_failure_carries_the_console(self):
+        worker, _ = self.worker(MediaPageBoundary([], self.audio()))
+        worker.context()
+        agent = self.context_arguments[-1]['user_agent']
+        self.assertIn('Chrome/139.0.7258.5', agent)
+        self.assertNotIn('Headless', agent)
+        with self.assertRaises(self.module.ProbeError) as raised:
+            worker.janus()
+        self.assertIn('console of the browser', str(raised.exception))
 
     def test_actual_janus_worker_refuses_audio_only_measurements(self):
         page = MediaPageBoundary([], self.audio())

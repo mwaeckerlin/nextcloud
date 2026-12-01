@@ -730,9 +730,15 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
                 headers['Content-Type'] = 'application/json'
             query = urllib.request.Request(base + path, data=content, headers=headers, method=method)
             try:
-                response = urllib.request.urlopen(query, timeout=90)
+                # the Docker engine runs in a software-emulated guest: its connection check and the pull of the
+                # image of the deployment test take minutes
+                response = urllib.request.urlopen(query, timeout=900 if '/test_deploy' in path else 300)
             except urllib.error.HTTPError as error:
                 response = error
+            except (TimeoutError, urllib.error.URLError) as error:
+                raise AssertionError('The real Nextcloud AppAPI endpoint did not answer ' + method + ' ' + path
+                                     + ' in time: ' + repr(error) + '\nNextcloud PHP fixture log:\n'
+                                     + container_logs(php, 60)) from error
             payload = response.read()
             if response.status >= 400:
                 diagnostic = container_logs(php, 60)

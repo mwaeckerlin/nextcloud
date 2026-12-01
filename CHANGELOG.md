@@ -1,5 +1,10 @@
 # Changelog
 
+- 2026-12-01 **1.1.36**
+    - The media browser presents itself as a regular Chrome, because Talk reports the headless browser as unsupported and covers the call button with that message; it also allows pages to reach the Janus address of the local network, and a failed Janus journey reports the console of the browser.
+    - The first-run dialog of the office journey is addressed by its role as in the other journeys.
+    - The requests to the AppAPI endpoints of the actual deployment test wait up to 5 minutes, 15 minutes for the deployment test itself, because the Docker engine runs in a software-emulated guest; a request that does not answer names its path and the log of Nextcloud.
+
 - 2026-12-01 **1.1.35**
     - The setup check filter of the end-to-end run waives an error of an allowed class only when the allowed entry names a text the description contains, as for the HTTPS error of the plain http test access; an entry without a text still waives warnings only. Two contract cases cover both.
     - The media browser starts without shared memory use, the Janus connection failure reports its attempts, and a failed AppAPI endpoint call reports its answer.
