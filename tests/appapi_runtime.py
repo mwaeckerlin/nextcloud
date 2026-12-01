@@ -756,6 +756,9 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
                                      + ': ' + path + '\nAnswer: ' + payload.decode('utf-8', 'replace')[:1500]
                                      .replace(SHARED_KEY, '[SYNTHETIC-KEY]').replace(values['ADMIN_PASS'], '[SYNTHETIC-PASSWORD]')
                                      + '\nWarnings and errors of nextcloud.log:\n' + nextcloud_log(php, 12)
+                                     + '\nEnd of the log of the private VM:\n' + container_logs(vm, 40)
+                                     + '\nEnd of the log of HaRP:\n'
+                                     + container_logs(self.fixture.container('appapi-harp')[0], 30)
                                      + '\nNextcloud PHP fixture log:\n' + diagnostic)
             return json.loads(payload)
 

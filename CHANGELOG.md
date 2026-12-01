@@ -1,5 +1,9 @@
 # Changelog
 
+- 2026-12-01 **1.1.38**
+    - The media browser runs in the new headless mode of the full Chromium, because Talk showed "No audio" with the headless shell; a call without a button for the video lists all visible buttons and the media devices of the page.
+    - The Docker engine of the private test VM writes its log to the console of the VM. A failed AppAPI call of the deployment test reports the end of the logs of the VM and of HaRP, because the engine answered that it could not create the container of the deployment test.
+
 - 2026-12-01 **1.1.37**
     - The Janus journey retries the join of the subscriber while Janus answers code 428, no such feed, because the room lists the feed only after the media connection of the publisher is up.
     - The Talk call journey accepts the current names of the video buttons and lists the buttons of the page when none switches the video off.

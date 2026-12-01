@@ -140,7 +140,9 @@ class BrowserWorker:
         self.playwright = playwright
         self.redactions = [fixture['admin_password'], base64.b64encode(
             f"{fixture['admin_user']}:{fixture['admin_password']}".encode()).decode()]
-        self.browser = playwright.chromium.launch(args=[
+        # the full Chromium in its new headless mode: the headless shell the default would start offers
+        # no fake audio and video devices to a page
+        self.browser = playwright.chromium.launch(channel='chromium', args=[
             '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
             '--autoplay-policy=no-user-gesture-required', '--disable-background-timer-throttling',
             '--disable-renderer-backgrounding',
@@ -240,10 +242,22 @@ class BrowserWorker:
         try:
             disable_video.wait_for(state='visible', timeout=self.fixture['timeout_ms'])
         except Exception as error:
-            names = page.evaluate("""() => [...document.querySelectorAll('button')]
-                .map(button => button.getAttribute('aria-label') || button.innerText.trim()).filter(Boolean).slice(0, 80)""")
+            names = page.evaluate("""() => [...document.querySelectorAll('button, [role="button"]')]
+                .filter(button => button.getClientRects().length)
+                .map(button => button.getAttribute('aria-label') || button.innerText.trim()).filter(Boolean).slice(0, 120)""")
+            devices = page.evaluate("""async () => {
+                if (!navigator.mediaDevices) return 'no mediaDevices, secure context: ' + window.isSecureContext
+                const listed = (await navigator.mediaDevices.enumerateDevices()).map(device => device.kind + ':' + device.label)
+                let capture = 'capture works'
+                try {
+                  (await navigator.mediaDevices.getUserMedia({ audio: true, video: true })).getTracks().forEach(track => track.stop())
+                } catch (problem) {
+                  capture = 'capture fails: ' + problem.name
+                }
+                return listed.join(', ') + '; ' + capture + '; ' + navigator.userAgent
+            }""")
             raise RuntimeError('The call has no button that switches the video off; the buttons of the page: '
-                               + ' | '.join(names)) from error
+                               + ' | '.join(names) + '; the media devices of the page: ' + devices) from error
 
     def stats(self, page):
         return page.evaluate(TALK_STATS, self.fixture['janus_ips'])

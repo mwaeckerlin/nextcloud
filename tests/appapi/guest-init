@@ -25,6 +25,7 @@ if ! command -v dockerd > /dev/null; then
     poweroff -f
 fi
 dockerd --host=unix:///run/docker.sock --storage-driver=vfs --iptables=false --ip6tables=false --bridge=none --ip-masq=false --userland-proxy=false > /run/dockerd.log 2>&1 &
+tail -n +1 -f /run/dockerd.log &
 deadline=180
 until docker info > /dev/null 2>&1; do
     deadline=$((deadline - 1))
