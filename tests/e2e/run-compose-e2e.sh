@@ -113,23 +113,31 @@ export TALK_SIGNALING_CONFIG
 exec 9> "${NEXTCLOUD_E2E_FIXTURE}/stack.lock"
 flock -n 9 || { echo "E2E ERROR: another command of the stack ${COMPOSE_PROJECT_NAME} runs" >&2; exit 1; }
 
-# The EXIT trap: the stack is removed only after its containers, volumes and
-# networks were listed and all carry the caller label; a listing that fails keeps
-# the stack. A cleanup that fails turns a green run red.
+# The stack is removed only after its containers, volumes and networks were
+# listed and all carry the owner label of this checkout; a listing that fails
+# keeps the stack. cleanup fails when anything of it failed; the journey of
+# the regression runner calls it as well.
 WS_CONTAINER="${COMPOSE_PROJECT_NAME}-ws"
-finish() {
-  local status=$?
-  trap - EXIT
+cleanup() {
+  local failed=0
   echo "[E2E] Tearing down stack"
   if ! python3 tests/image_docker.py rm -f "$WS_CONTAINER" >/dev/null; then
     echo "E2E ERROR: the stand-in backend ${WS_CONTAINER} could not be removed" >&2
-    [[ "$status" -ne 0 ]] || status=1
+    failed=1
   fi
   if ! python3 tests/owned_compose.py verify-stack || ! docker compose down --volumes --remove-orphans; then
     echo "E2E ERROR: the final cleanup of the stack ${COMPOSE_PROJECT_NAME} failed" >&2
-    [[ "$status" -ne 0 ]] || status=1
+    failed=1
   fi
   rm -f "$FIXTURE_ENV"
+  return "$failed"
+}
+# The EXIT trap keeps the status of the work and turns a green run red when the
+# final cleanup fails.
+finish() {
+  local status=$?
+  trap - EXIT
+  cleanup || [[ "$status" -ne 0 ]] || status=1
   exit "$status"
 }
 trap finish EXIT

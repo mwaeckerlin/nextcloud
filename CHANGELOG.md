@@ -1,5 +1,10 @@
 # Changelog
 
+- 2026-12-01 **1.1.33**
+    - The end-to-end run keeps its stack between its sections again: the exit handler of 1.1.32 was installed in every section and removed the stack after the first one. A contract test fails when a section installs an exit trap.
+    - The OpenID Connect test stack and all its services, volumes and networks carry the owner label of the checkout; its port forwarder runs as a non-root user.
+    - The message of a failed image rollup cleanup names the owner of the record.
+
 - 2026-12-01 **1.1.32**
     - The end-to-end stack of a checkout carries the label `nextcloud.e2e-owner` (8 hex digits of the hash of the checkout path) on every service, volume and network, beside the attribution of the queue. The stack is removed only after its containers, volumes and networks were listed, by project label and by name prefix, and every one of them carries exactly that owner; a missing, foreign or mixed owner or a failing listing keeps the stack and fails the run. A failing cleanup turns a green run red, and one command of a stack runs at a time under a lock.
     - The browser and media test images carry the hash of the checkout path in their tags, so another checkout cannot replace the image a run tests with.

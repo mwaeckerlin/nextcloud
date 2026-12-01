@@ -414,6 +414,17 @@ class E2EState(unittest.TestCase):
             self.assertEqual(stat.S_IMODE((journey.directory / 'creator.json').stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE(Path(creator['compose_file']).stat().st_mode), 0o600)
 
+    def test_no_section_runs_an_exit_trap_that_would_remove_the_stack(self):
+        # every section runs in a process of its own: an EXIT trap in its preamble would tear the stack
+        # down at the end of the first section, and the journey removes it through cleanup()
+        journey = ShellJourney(SimpleNamespace(journal=ROOT / '.test-results/e2e-trap-check.json',
+                                               product_root=None, suite=['e2e']))
+        self.assertIsNone(re.search(r'(?m)^trap\s+\S+\s+EXIT', journey.preamble),
+                          'The preamble of every section installs an EXIT trap')
+        for identity, _, body in journey.sections:
+            self.assertNotRegex(body, r'(?m)^trap\s', identity)
+        self.assertIn('cleanup', journey.functions)
+
     def test_context_replace_failure_leaves_no_partial_context(self):
         with tempfile.TemporaryDirectory(prefix='e2e-context-failure-') as folder:
             directory = Path(folder) / '.test-results/e2e-fixture-abcdef123456'

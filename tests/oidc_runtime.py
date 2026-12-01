@@ -237,7 +237,7 @@ class OidcFixture:
         credentials = self.credentials
         authentik_image, browser_image = self.images()
         owner = self.owner
-        labels = {'claude.machine-run': owner}
+        labels = {'claude.machine-run': owner, 'nextcloud.e2e-owner': checkout_images.OWNER}
         secrets_directory = project_path(self.directory / 'secrets')
         secrets_directory.mkdir(parents=True, exist_ok=True)
         secrets_directory.chmod(0o755)

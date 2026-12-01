@@ -70,7 +70,7 @@ class ShellJourney:
             raise ValueError('The E2E script contains no complete section inventory')
         self.preamble = ''.join(lines[:boundaries[0]])
         self.preamble = self.preamble.replace('cd "$(dirname "$0")/../.."', 'cd ' + shlex.quote(str(ROOT)))
-        self.preamble = self.preamble.replace('trap cleanup EXIT\n', '')
+        self.preamble = self.preamble.replace('trap finish EXIT\n', '')
         self.sections = []
         for position, beginning in enumerate(boundaries):
             end = boundaries[position + 1] if position + 1 < len(boundaries) else len(lines)
