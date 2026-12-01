@@ -184,9 +184,21 @@
       if (configured.jsep?.type !== 'answer') throw new Error('Janus returned no publisher SDP answer')
       await publisher.setRemoteDescription(configured.jsep)
       const subscriberHandle = await client.attach()
-      const subscription = await client.message(subscriberHandle, {
-        request: 'join', ptype: 'subscriber', room, streams: [{ feed }],
-      })
+      // the room lists the feed once the media connection of the publisher is up, which takes longer on a
+      // slow machine; until then Janus answers with code 428, no such feed
+      const joinUntil = Date.now() + timeout
+      let subscription
+      for (;;) {
+        try {
+          subscription = await client.message(subscriberHandle, {
+            request: 'join', ptype: 'subscriber', room, streams: [{ feed }],
+          })
+          break
+        } catch (error) {
+          if (!String(error.message).includes('code 428') || Date.now() >= joinUntil) throw error
+          await new Promise(resolve => setTimeout(resolve, 500))
+        }
+      }
       if (subscription.jsep?.type !== 'offer') throw new Error('Janus returned no subscriber SDP offer')
       await subscriber.setRemoteDescription(subscription.jsep)
       await subscriber.setLocalDescription(await subscriber.createAnswer())

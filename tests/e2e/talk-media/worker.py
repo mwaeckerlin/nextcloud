@@ -231,11 +231,19 @@ class BrowserWorker:
             r'(Enable|Unmute|Turn on).*microphone|microphone.*\bon\b', re.IGNORECASE)).first
         if unmute.count() and unmute.is_visible():
             unmute.click()
-        enable_video = page.get_by_role('button', name=re.compile(r'^Enable video(?:$|[ .(])')).first
+        enable_video = page.get_by_role('button', name=re.compile(
+            r'^(Enable|Turn on|Start) (my |the )?(video|camera)(?:$|[ .(])', re.IGNORECASE)).first
         if enable_video.count() and enable_video.is_visible():
             enable_video.click()
-        page.get_by_role('button', name='Disable video', exact=True).first.wait_for(
-            state='visible', timeout=self.fixture['timeout_ms'])
+        disable_video = page.get_by_role('button', name=re.compile(
+            r'^(Disable|Turn off|Stop) (my |the )?(video|camera)(?:$|[ .(])', re.IGNORECASE)).first
+        try:
+            disable_video.wait_for(state='visible', timeout=self.fixture['timeout_ms'])
+        except Exception as error:
+            names = page.evaluate("""() => [...document.querySelectorAll('button')]
+                .map(button => button.getAttribute('aria-label') || button.innerText.trim()).filter(Boolean).slice(0, 80)""")
+            raise RuntimeError('The call has no button that switches the video off; the buttons of the page: '
+                               + ' | '.join(names)) from error
 
     def stats(self, page):
         return page.evaluate(TALK_STATS, self.fixture['janus_ips'])

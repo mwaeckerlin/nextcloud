@@ -1,5 +1,10 @@
 # Changelog
 
+- 2026-12-01 **1.1.37**
+    - The Janus journey retries the join of the subscriber while Janus answers code 428, no such feed, because the room lists the feed only after the media connection of the publisher is up.
+    - The Talk call journey accepts the current names of the video buttons and lists the buttons of the page when none switches the video off.
+    - A failed AppAPI endpoint call of the deployment test reports the warnings and errors of `nextcloud.log`.
+
 - 2026-12-01 **1.1.36**
     - The media browser presents itself as a regular Chrome, because Talk reports the headless browser as unsupported and covers the call button with that message; it also allows pages to reach the Janus address of the local network, and a failed Janus journey reports the console of the browser.
     - The first-run dialog of the office journey is addressed by its role as in the other journeys.

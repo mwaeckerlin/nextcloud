@@ -58,6 +58,15 @@ def container_logs(identity, lines):
     return (result.stdout + result.stderr).replace(SHARED_KEY, '[SYNTHETIC-KEY]')
 
 
+def nextcloud_log(identity, entries):
+    """The messages of the last error and warning entries of nextcloud.log in the container."""
+    code = ('foreach (array_slice(@file("/app/data/nextcloud.log") ?: [], -400) as $line) { $e = json_decode($line, true); '
+            'if (is_array($e) && ($e["level"] ?? 0) >= 2) { echo ($e["app"] ?? "") . ": " . substr((string) ($e["message"] ?? ""), 0, 400) . "\\n"; } }')
+    result = subprocess.run(['docker', 'exec', identity, 'php', '-r', code], capture_output=True, text=True, timeout=30)
+    lines = (result.stdout or result.stderr).splitlines()[-entries:]
+    return '\n'.join(lines).replace(SHARED_KEY, '[SYNTHETIC-KEY]')
+
+
 def local_image(image):
     result = subprocess.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', image],
                             capture_output=True, text=True, timeout=30)
@@ -746,6 +755,7 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
                 raise AssertionError('The real Nextcloud AppAPI endpoint returned HTTP ' + str(response.status)
                                      + ': ' + path + '\nAnswer: ' + payload.decode('utf-8', 'replace')[:1500]
                                      .replace(SHARED_KEY, '[SYNTHETIC-KEY]').replace(values['ADMIN_PASS'], '[SYNTHETIC-PASSWORD]')
+                                     + '\nWarnings and errors of nextcloud.log:\n' + nextcloud_log(php, 12)
                                      + '\nNextcloud PHP fixture log:\n' + diagnostic)
             return json.loads(payload)
 
