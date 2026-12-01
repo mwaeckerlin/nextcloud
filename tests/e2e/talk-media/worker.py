@@ -179,7 +179,8 @@ class BrowserWorker:
         page.locator('input[name="password"]').fill(password)
         page.locator('button[type="submit"]').click()
         page.wait_for_url(lambda address: '/login' not in address, timeout=self.fixture['timeout_ms'])
-        wizard = page.locator('#firstrunwizard')
+        # the id stands on the mount point and on the dialog; only the dialog takes the key
+        wizard = page.locator('#firstrunwizard[role="dialog"]')
         if wizard.count() and wizard.is_visible():
             wizard.focus()
             page.keyboard.press('Escape')

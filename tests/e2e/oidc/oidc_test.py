@@ -49,13 +49,15 @@ def visible_text(page):
 
 def close_wizard(page):
     """The first login of a user opens a welcome dialog that takes every click."""
+    # the id stands on the mount point and on the dialog; only the dialog takes the key
+    dialog = '#firstrunwizard[role="dialog"]'
     try:
-        page.wait_for_selector('#firstrunwizard', state='visible', timeout=8_000)
+        page.wait_for_selector(dialog, state='visible', timeout=8_000)
     except Exception:
         return
-    page.locator('#firstrunwizard').focus()
+    page.locator(dialog).focus()
     page.keyboard.press('Escape')
-    page.wait_for_selector('#firstrunwizard', state='detached', timeout=15_000)
+    page.wait_for_selector(dialog, state='detached', timeout=15_000)
 
 
 def identity(page):

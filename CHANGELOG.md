@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-01 **1.1.31**
+    - The first complete pipeline run of the regression exposed test defects, which this version corrects: the admin overview check accepts the warning about a MariaDB newer than the check supports for the unpinned image `mariadb:latest` only, and the browser check of the administration pages allows the HTTPS and HSTS warnings of the plain http test access; the runner contract no longer names a fixed scratchpad path or leaves a constant out of the extracted binder; the Redis locking check reads the last line of the `occ` output; the media and OpenID Connect journeys close the first-run dialog by its role; the cleanup of the OpenID Connect fixture needs no image list; the test VM starts with an explicit `PATH`; a failed Janus or Authentik start reports the end of the container logs.
+
 - 2026-12-01 **1.1.30**
     - The AppAPI test VM image builds on an arm64 runner: the guest packages `dnsmasq` and `mkinitfs` are unpacked from the build stage of the host architecture instead of running `apk` inside the amd64 guest, which failed there with an exec format error.
 

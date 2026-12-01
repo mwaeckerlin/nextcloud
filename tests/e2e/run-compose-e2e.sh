@@ -441,7 +441,7 @@ PROXIES=$(docker compose exec -T nextcloud-php-fpm php /app/occ config:system:ge
 PROXIES=$(docker compose exec -T -e TRUSTED_PROXIES="198.51.100.7, 203.0.113.0/24" nextcloud-php-fpm php /app/occ config:system:get trusted_proxies --no-warnings --no-ansi 2>&1 | tr '\r\n' '  ') \
   || fail "occ config:system:get trusted_proxies with TRUSTED_PROXIES fails: $PROXIES"
 [[ "$PROXIES" == *"198.51.100.7"*"203.0.113.0/24"* && "$PROXIES" != *"10.0.0.0/8"* ]] || fail "TRUSTED_PROXIES does not replace the list: '$PROXIES'"
-LOCKING=$(docker compose exec -T nextcloud-php-fpm php /app/occ config:system:get memcache.locking --no-warnings --no-ansi 2>&1 | tr -d '\r\n') \
+LOCKING=$(docker compose exec -T nextcloud-php-fpm php /app/occ config:system:get memcache.locking --no-warnings --no-ansi 2>&1 | tr -d '\r' | tail -n 1) \
   || fail "files are not locked in Redis: occ config:system:get memcache.locking fails: '$LOCKING' (PHP extension redis: $(docker compose exec -T nextcloud-php-fpm php -r 'echo extension_loaded("redis") ? "loaded" : "missing";'))"
 [[ "$LOCKING" == '\OC\Memcache\Redis' ]] || fail "files are not locked in Redis: memcache.locking is '$LOCKING'"
 
@@ -709,12 +709,28 @@ fi
 # of a Nextcloud major version past its end of life, 30 and 31 today, says so
 # from the answer of the update server of Nextcloud, which no image changes.
 echo "[E2E] Checking the administration pages in a browser"
+# The browser reaches Nextcloud over plain http without the reverse proxy of
+# production, so the overview warns about HTTPS and HSTS. The warning about a
+# MariaDB newer than the check supports stays allowed only where
+# setup-findings.php accepts it for the unpinned image mariadb:latest.
+python3 tests/owned_compose.py verify
+SETUP_DB_CONTAINER=$(docker compose ps --quiet nextcloud-db)
+SETUP_DB_IMAGE=$(docker inspect --format '{{.Config.Image}}' "$SETUP_DB_CONTAINER")
+docker compose cp tests/e2e/setup-findings.php nextcloud-php-fpm:/tmp/setup-findings.php
+SETUP_DB_CONTEXT=$(docker compose exec -T nextcloud-php-fpm php /tmp/setup-findings.php capture "$SETUP_DB_IMAGE")
+echo "[E2E] Actual setup database context: $SETUP_DB_CONTEXT"
+SETUP_EARLY=$(nc_curl -u "${ADMIN_USER}:${ADMIN_PASS}" -H 'OCS-APIRequest: true' -H 'X-Forwarded-For: 203.0.113.9' \
+  "${PROTOCOL_VALUE}://${HOST_VALUE}${WEBROOT_PATH}/index.php/settings/setupcheck") \
+  || fail "the setup checks of the admin overview do not answer"
+DATABASE_ALLOWED=$(docker compose exec -T nextcloud-php-fpm php /tmp/setup-findings.php database "$SETUP_DB_CONTEXT" <<<"$SETUP_EARLY")
+BROWSER_ALLOWED="AppAPI|Enabling PDF scripting|do not support end-to-end encrypted calls|The version you are running is not maintained anymore|Accessing site insecurely via HTTP|The \`Strict-Transport-Security\` HTTP header is not set${LOG_ALLOWED}"
+[[ -z "$DATABASE_ALLOWED" ]] || BROWSER_ALLOWED="${BROWSER_ALLOWED}|${DATABASE_ALLOWED}"
 docker rm -f ${COMPOSE_PROJECT_NAME}-admin-browser >/dev/null 2>&1 || true
 ADMIN_EXIT=0
 docker compose run --name ${COMPOSE_PROJECT_NAME}-admin-browser --entrypoint python3 \
   -e NC_URL="${PROTOCOL_VALUE}://${HOST_VALUE}${WEBROOT_PATH}" \
   -e NC_USER="${ADMIN_USER}" -e NC_PASSWORD="${ADMIN_PASS}" \
-  -e ALLOWED="AppAPI|Enabling PDF scripting|do not support end-to-end encrypted calls|The version you are running is not maintained anymore${LOG_ALLOWED}" \
+  -e ALLOWED="$BROWSER_ALLOWED" \
   office-browser /work/admin_pages_test.py || ADMIN_EXIT=$?
 if [[ "$ADMIN_EXIT" != 0 ]]; then
   docker cp ${COMPOSE_PROJECT_NAME}-admin-browser:/tmp/admin-pages-failure.png "${HOST_TMP}/admin-pages-failure.png" >/dev/null 2>&1 \
@@ -803,11 +819,6 @@ ENABLED_APPS=$(docker compose exec -T nextcloud-php-fpm php /app/occ app:list --
 # the administrator, because they need a service outside these images.
 echo "[E2E] Checking the setup checks of the admin overview"
 python3 tests/owned_compose.py verify
-SETUP_DB_CONTAINER=$(docker compose ps --quiet nextcloud-db)
-SETUP_DB_IMAGE=$(docker inspect --format '{{.Config.Image}}' "$SETUP_DB_CONTAINER")
-docker compose cp tests/e2e/setup-findings.php nextcloud-php-fpm:/tmp/setup-findings.php
-SETUP_DB_CONTEXT=$(docker compose exec -T nextcloud-php-fpm php /tmp/setup-findings.php capture "$SETUP_DB_IMAGE")
-echo "[E2E] Actual setup database context: $SETUP_DB_CONTEXT"
 # Allowed, as «class» or «class|text the description contains»:
 #   the AppAPI deploy daemon, which the README leaves to the administrator;
 #   HTTPS and HSTS, because this test reaches Nextcloud over plain http
@@ -828,23 +839,7 @@ fi
 SETUP=$(nc_curl -u "${ADMIN_USER}:${ADMIN_PASS}" -H 'OCS-APIRequest: true' -H 'X-Forwarded-For: 203.0.113.9' \
   "${PROTOCOL_VALUE}://${HOST_VALUE}${WEBROOT_PATH}/index.php/settings/setupcheck") \
   || fail "the setup checks of the admin overview do not answer"
-FINDINGS=$(docker compose exec -T nextcloud-php-fpm php -r '
-  $allowed = array_map(fn ($line) => explode("|", $line, 2) + [1 => ""], explode("\n", $argv[1]));
-  $all = json_decode(stream_get_contents(STDIN), true);
-  if (!is_array($all)) { echo "no JSON answer\n"; exit; }
-  foreach ($all as $checks) {
-    foreach ($checks as $class => $result) {
-      if (!in_array($result["severity"], ["error", "warning"], true)) {
-        continue;
-      }
-      foreach ($allowed as [$allowedClass, $text]) {
-        if ($class === $allowedClass && str_contains($result["description"], $text)) {
-          continue 2;
-        }
-      }
-      echo "{$result["severity"]} {$class} ({$result["name"]}): {$result["description"]}\n";
-    }
-  }' "$ADMIN_TASKS" <<<"$SETUP")
+FINDINGS=$(docker compose exec -T nextcloud-php-fpm php /tmp/setup-findings.php filter "$ADMIN_TASKS" "$SETUP_DB_CONTEXT" <<<"$SETUP")
 if [[ -n "$FINDINGS" ]]; then
   # the details the overview only links to
   docker compose exec -T nextcloud-php-fpm php /app/occ config:app:get core oc.integritycheck.checker --no-warnings 2>&1 | cut -c1-2000 || true

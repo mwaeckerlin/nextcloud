@@ -14,6 +14,13 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFINITION_INPUTS = ('tests/regression.py', 'tests/regression_cycle.py', 'tests/image-contract.sh', 'tests/branch-rules.py')
+
+
+def scratchpad_root():
+    """The per-user scratchpad directory the protection tests place their scratch folders in."""
+    path = Path(tempfile.gettempdir()) / ('claude-' + str(os.getuid()))
+    path.mkdir(mode=0o700, exist_ok=True)
+    return str(path)
 FIXTURE = '''import pathlib
 import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -79,7 +86,9 @@ cases = [Case('talk-settings.measured', measured, definition='original-runtime-s
          Case('branch.independent', independent, definition='original-static-source')]
 if sys.argv[1] == 'current':
     source = root / 'adapter-source.py'
-    nodes = [node for node in ast.parse(source.read_text()).body if isinstance(node, ast.FunctionDef) and node.name == 'bind_runtime']
+    nodes = [node for node in ast.parse(source.read_text()).body
+             if (isinstance(node, ast.FunctionDef) and node.name == 'bind_runtime')
+             or (isinstance(node, ast.Assign) and any(getattr(target, 'id', '') == 'ADMIN_FILTER_CASE' for target in node.targets))]
     namespace = {'json': json, 'os': os}
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), namespace)
     namespace['bind_runtime'](cases, environment, SimpleNamespace(images=None))
@@ -194,8 +203,10 @@ class Probe(unittest.TestCase):
         selected = [node for node in ast.parse(path.read_text()).body
                     if isinstance(node, ast.FunctionDef) and node.name == 'bind_runtime']
         self.assertEqual(len(selected), 1, 'The actual adapter has no per-case runtime binding')
+        constants = [node for node in ast.parse(path.read_text()).body
+                     if isinstance(node, ast.Assign) and any(getattr(target, 'id', '') == 'ADMIN_FILTER_CASE' for target in node.targets)]
         namespace = {'json': json, 'os': os}
-        exec(compile(ast.Module(body=selected, type_ignores=[]), str(path), 'exec'), namespace)
+        exec(compile(ast.Module(body=constants + selected, type_ignores=[]), str(path), 'exec'), namespace)
         binder = namespace['bind_runtime']
         identities = ['branch.independent', 'talk-settings.registration', 'appapi.process.arguments',
                       'image.php-fpm', 'image.nginx', 'image.signaling', 'e2e.authentication']
@@ -468,7 +479,7 @@ class BranchPathTests(unittest.TestCase):
 
     def test_workflow_cli_rejects_protected_project_and_scratchpad_paths_before_inventory(self):
         with tempfile.TemporaryDirectory(prefix='nextcloud-workflow-project-') as folder, \
-                tempfile.TemporaryDirectory(prefix='nextcloud-workflow-scratch-', dir='/tmp/claude-1000') as temporary:
+                tempfile.TemporaryDirectory(prefix='nextcloud-workflow-scratch-', dir=scratchpad_root()) as temporary:
             root, scratch = Path(folder), Path(temporary)
             accepted, protected = self.fixture(root, scratch)
             for path in accepted + protected:
@@ -486,7 +497,7 @@ class BranchPathTests(unittest.TestCase):
 
     def test_direct_branch_workflow_reader_rejects_protected_targets_before_reading(self):
         with tempfile.TemporaryDirectory(prefix='nextcloud-workflow-reader-') as folder, \
-                tempfile.TemporaryDirectory(prefix='nextcloud-workflow-scratch-', dir='/tmp/claude-1000') as temporary:
+                tempfile.TemporaryDirectory(prefix='nextcloud-workflow-scratch-', dir=scratchpad_root()) as temporary:
             root, scratch = Path(folder), Path(temporary)
             accepted, protected = self.fixture(root, scratch)
             client = root / 'tests/workflow-reader.py'

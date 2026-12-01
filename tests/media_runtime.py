@@ -197,6 +197,16 @@ class MediaFixture:
             raise AssertionError('The owned media Docker operation failed: ' + self.redact(result.stdout + result.stderr))
         return result.stdout.strip()
 
+    def janus_diagnostic(self):
+        """The address the browser used and the end of the Janus log, appended to a failed media journey."""
+        try:
+            url, _, identity = self.janus()
+            done = subprocess.run(['docker', 'logs', '--tail', '40', identity], cwd=ROOT,
+                                  capture_output=True, text=True, timeout=30)
+            return '\nJanus address ' + url + ', end of its log:\n' + self.redact((done.stdout + done.stderr)[-3000:])
+        except (AssertionError, OSError, subprocess.SubprocessError) as error:
+            return '\nNo Janus diagnostic: ' + str(error)
+
     def inspect_worker(self, missing_ok=False):
         identity = self.state.get('container', self.name)
         result = subprocess.run(['docker', 'container', 'inspect', identity], cwd=ROOT,
@@ -475,7 +485,8 @@ class MediaFixture:
                 raise AssertionError('The media worker returned a result for a different journey')
             self.artifacts()
             if not result['passed']:
-                raise AssertionError('The actual media journey failed: ' + self.redact(result.get('error', 'no diagnostic')))
+                raise AssertionError('The actual media journey failed: ' + self.redact(result.get('error', 'no diagnostic'))
+                                     + self.janus_diagnostic())
             measured = result.get('measurement', {})
             talk = selected in ('talk', 'talk-relay')
             relay = selected == 'talk-relay'

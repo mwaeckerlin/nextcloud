@@ -80,7 +80,8 @@ class OidcFixture:
         self.compose_file = project_path(self.directory / 'compose.json')
         self.project = 'nextcloud-oidc-' + suffix
         self.queue_owner = os.environ.get('PACTA_LOCK_HOLDER_MACHINE', '')
-        self.php_image = (options.images or [os.environ.get('NEXTCLOUD_TEST_PHP_IMAGE', 'mwaeckerlin/nextcloud:php-fpm')])[0]
+        self.php_image = (getattr(options, 'images', None)
+                          or [os.environ.get('NEXTCLOUD_TEST_PHP_IMAGE', 'mwaeckerlin/nextcloud:php-fpm')])[0]
         self._state = None
 
     @property
@@ -355,7 +356,10 @@ class OidcFixture:
             if answer.startswith('https://' + AUTHENTIK):
                 return answer
             if time.monotonic() >= deadline:
-                raise AssertionError('Authentik published no discovery document: ' + answer)
+                raise AssertionError('Authentik published no discovery document: ' + answer
+                                     + ''.join('\n--- log of ' + service + ':\n' + self.logs(service, lines)
+                                               for service, lines in (('authentik', 30), ('authentik-worker', 80),
+                                                                      ('reverse-proxy', 30))))
             time.sleep(5)
 
     def fresh(self):
