@@ -4,6 +4,7 @@ from pathlib import Path
 import ipaddress
 import json
 import socket
+import subprocess
 import sys
 from urllib.parse import urlsplit
 
@@ -68,11 +69,15 @@ def launch():
         raise ValueError('The private guest disk was not initialized')
     # the disk of the guest root holds 2GiB; the engine of the guest stores every layer of an image in full (storage
     # driver vfs), and the image of the deployment test of AppAPI, which holds PyTorch, filled it ("no space left on
-    # device"). The engine therefore gets a disk of its own: a sparse file, which the guest formats and mounts at
-    # /var/lib/docker at its start (guest-init). The pipeline of 1.1.43 showed that growing the root disk in place left it
-    # at 2GiB.
-    with open('/data/docker-data.img', 'ab') as data:
-        data.truncate(int(os.environ.get('APPAPI_VM_DISK_GIB', '16')) * 2 ** 30)
+    # device"). The engine therefore gets a disk of its own: a sparse file, formatted here with mke2fs, because the
+    # guest has no mkfs.ext4 (the pipeline of 1.1.44), which the guest mounts at /var/lib/docker at its start
+    # (guest-init). The pipeline of 1.1.43 showed that growing the root disk in place left it at 2GiB.
+    data = Path('/data/docker-data.img')
+    if not data.exists():
+        with data.open('wb') as image:
+            image.truncate(int(os.environ.get('APPAPI_VM_DISK_GIB', '16')) * 2 ** 30)
+        subprocess.run(['mke2fs', '-q', '-t', 'ext4', '-F', '-E', 'lazy_itable_init=1,lazy_journal_init=1,nodiscard', str(data)],
+                       check=True)
     arguments = ['qemu-system-x86_64', '-machine', 'q35,accel=tcg', '-cpu', 'max',
              '-smp', '2', '-m', '1024', '-nographic', '-no-reboot',
              '-qmp', 'unix:/tmp/appapi-vm.qmp,server=on,wait=off',

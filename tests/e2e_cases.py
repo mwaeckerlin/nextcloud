@@ -155,12 +155,14 @@ class ShellJourney:
                 http = free_port(address)
                 turn = free_port(address, excluded=((http, http),))
                 janus = free_port(address, 9, udp=True, excluded=((turn, turn),))
-                # the 41 ports of the default range of the product: with 9, the allocations of the media journeys,
-                # which coturn keeps until they expire, left none for the TURN cases ("no available ports", error 508)
-                relay = free_port(address, 41, udp=True, excluded=((turn, turn), (janus, janus + 8)))
+                # Chrome asks the TURN server for a relay from every address of the host, about 20 on a runner with
+                # its Docker networks, and a call opens 4 peer connections: the media journeys hold some 80 relay
+                # ports each until their allocations expire. With 9 and with 41 ports coturn answered the TURN cases
+                # and the relay call with error 508 and "no available ports" (pipelines of 1.1.41 and 1.1.44)
+                relay = free_port(address, 301, udp=True, excluded=((turn, turn), (janus, janus + 8)))
                 context = {'gateway': address, 'http': http, 'turn': turn,
                            'janus_min': janus, 'janus_max': janus + 8,
-                           'turn_min': relay, 'turn_max': relay + 40,
+                           'turn_min': relay, 'turn_max': relay + 300,
                            'owner': os.environ.get('PACTA_LOCK_HOLDER_MACHINE') or 'local-e2e-' + uuid.uuid4().hex,
                            'project': self.project, 'journal': str(getattr(self, 'journal', ROOT / '.test-results/complete.json'))}
                 write_atomic(self.context, context)

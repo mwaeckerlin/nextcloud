@@ -25,7 +25,7 @@ RUN mke2fs -F -t ext4 -d /guest /out/docker.ext4
 RUN chown 65532:65532 /out/docker.ext4
 
 FROM alpine:latest
-RUN apk add --no-cache python3 qemu-system-x86_64
+RUN apk add --no-cache python3 qemu-system-x86_64 e2fsprogs
 COPY --from=build --chmod=644 /out/vmlinuz /vm/vmlinuz
 COPY --from=build --chmod=644 /out/initramfs /vm/initramfs
 RUN chmod 755 /vm
