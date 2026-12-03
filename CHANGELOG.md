@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-03 **1.1.41**
+    - The build argument `PHP_FPM_IMAGE` of `php-fpm/docker-compose.yml` is a mapping without a value in place of a list entry: the list form stopped the end-to-end fixture, which writes the rendered configuration again, with «build.args must be a mapping» (pipeline of 1.1.40, after the build had passed)
+
 - 2026-12-03 **1.1.40**
     - The PHP image of php-fpm follows the Nextcloud release: `scripts/php-image.py` reads the PHP range from `lib/versioncheck.php` of the release and picks the newest published `mwaeckerlin/php-fpm:<x.y>` below the first refused PHP version, which is 8.5 for the current release, because `mwaeckerlin/php-fpm` now carries PHP 8.6 and the signing of the release stopped with «not compatible with PHP>=8.6» (the build of 1.1.39). It runs as `pre-build` of the shared workflow and in `npm run build`; the pins of `new-30` to `new-32` stay.
 

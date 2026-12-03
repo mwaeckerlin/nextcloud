@@ -5,6 +5,6 @@ services:
       # the PHP image follows from the PHP range of the Nextcloud release (scripts/php-image.py);
       # without the variable, the Dockerfile builds on mwaeckerlin/php-fpm, which is the latest PHP
       args:
-        - PHP_FPM_IMAGE
+        PHP_FPM_IMAGE:
     image: mwaeckerlin/nextcloud:php-fpm
 

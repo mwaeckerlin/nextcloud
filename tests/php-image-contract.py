@@ -160,7 +160,9 @@ class PhpImage(unittest.TestCase):
 
     def test_the_wiring_hands_the_image_to_the_build_and_keeps_the_pins_of_the_old_branches(self):
         compose = (ROOT / 'php-fpm/docker-compose.yml').read_text()
-        self.assertRegex(compose, r'args:\s*\n\s*-\s*PHP_FPM_IMAGE\s*\n', 'the compose file takes the build argument from the environment')
+        # a mapping with no value: the argument comes from the environment and is not passed where it is unset;
+        # the list form `- PHP_FPM_IMAGE` fails in the fixture that rewrites the rendered configuration
+        self.assertRegex(compose, r'args:\s*\n\s*PHP_FPM_IMAGE:\s*\n', 'the compose file takes the build argument from the environment')
         dockerfile = (ROOT / 'php-fpm/Dockerfile').read_text()
         self.assertEqual(re.search(r'^ARG PHP_FPM_IMAGE="([^"]*)"$', dockerfile, re.MULTILINE)[1], 'mwaeckerlin/php-fpm',
                          'the Dockerfile of the base branch carries no pin')
