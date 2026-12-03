@@ -493,11 +493,16 @@ class MediaFixture:
             participants = measured.get('participants', []) if talk else [measured]
             if len(participants) != (2 if talk else 1):
                 raise AssertionError('The media worker returned no complete participant measurements')
-            for participant in participants:
-                if not all(isinstance(participant.get(name), (int, float)) and participant[name] > 0
-                           for name in ('sentBytes', 'receivedBytes', 'receivedSamples', 'audioEnergy',
-                                        'sentVideoBytes', 'receivedVideoBytes', 'framesDecoded')):
-                    raise AssertionError('The real media result requires non-silent decoded audio and decoded video')
+            for index, participant in enumerate(participants):
+                required = ('sentBytes', 'receivedBytes', 'receivedSamples', 'audioEnergy',
+                            'sentVideoBytes', 'receivedVideoBytes', 'framesDecoded')
+                missing = {name: participant.get(name) for name in required
+                           if not (isinstance(participant.get(name), (int, float)) and participant[name] > 0)}
+                if missing:
+                    raise AssertionError('The real media result requires non-silent decoded audio and decoded video; '
+                                         'participant ' + str(index + 1) + ' of ' + str(len(participants))
+                                         + ' measured no positive value for ' + json.dumps(missing, sort_keys=True)
+                                         + ' of ' + json.dumps({name: participant.get(name) for name in required}, sort_keys=True))
                 if talk and not participant.get('remoteAddresses'):
                     raise AssertionError('The Talk audio measurements identify no actual Janus ICE candidate')
                 if relay and (not participant.get('localCandidateTypes') or set(participant['localCandidateTypes']) != {'relay'}):

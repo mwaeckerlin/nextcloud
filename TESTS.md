@@ -2,7 +2,7 @@
 
 Register of all tests, sorted by the [FEATURES.md](FEATURES.md) number each test covers. `npm test` runs the complete inventory through `tests/regression.py`. Each case has a stable ID, explicit success prerequisites and a durable result under `.test-results/`; independent cases continue after a failure.
 
-List the inventory with `npm test -- --list`. An inclusive range uses `npm test -- --from <ID-or-position> --to <ID-or-position>`. Resume with `npm test -- --resume`; the runner retains completed successes and the diagnostics of failed attempts. After a repair round passes, a complete final regression is required. `npm run test:backend` selects the configuration and registration contracts. A range or suite selection establishes partial completion only.
+List the inventory with `npm test -- --list`. An inclusive range uses `npm test -- --from <ID-or-position> --to <ID-or-position>`. Resume with `npm test -- --resume`; the runner retains completed successes and the diagnostics of failed attempts. After a repair round passes, a complete final regression is required. `npm run test:backend` selects the configuration and registration contracts. `npm run test:talk-appapi` runs the range from `appapi.runtime.startup` to `appapi.runtime.legacy-test-deploy`, which also holds the OpenID Connect cases, the end-to-end shell journey, the Talk media and TURN cases and both deployment tests, in the journal `.test-results/talk-appapi.json`, after `npm run test:runtime:prepare`. A range or suite selection establishes partial completion only.
 
 Prepare the seven product images and the four runtime counterpart images before the full regression. The preparation records source inputs and actual image IDs and reuses images whose inputs have not changed:
 

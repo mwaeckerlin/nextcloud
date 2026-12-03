@@ -1,6 +1,6 @@
 {
   "name": "@mwaeckerlin/nextcloud",
-  "version": "1.1.38",
+  "version": "1.1.39",
   "scripts": {
     "sync:examples": "python3 scripts/sync-example-images.py",
     "version": "npm run sync:examples -- --stage",
@@ -23,6 +23,7 @@
     "test:oidc:contract": "python3 tests/regression.py --suite oidc-contract",
     "test:oidc:runtime": "python3 tests/regression.py --suite oidc",
     "test:oidc": "python3 tests/regression.py --suite oidc-contract --suite oidc",
+    "test:talk-appapi": "python3 tests/regression.py --from appapi.runtime.startup --to appapi.runtime.legacy-test-deploy --journal .test-results/talk-appapi.json",
     "test:runtime:prepare": "python3 tests/prepare_images.py",
     "test:runtime:cleanup": "python3 tests/cleanup_runtime.py",
     "test": "python3 tests/regression.py"

@@ -732,6 +732,17 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
         webroot = urllib.parse.urlsplit(base).path
         authorization = 'Basic ' + base64.b64encode((values['ADMIN_USER'] + ':' + values['ADMIN_PASS']).encode()).decode()
 
+        def guest_pull():
+            """The answer of the Docker engine of the private guest to a pull of the image of the deployment test, asked
+            through HaRP as AppAPI asks; a socket that stays silent for 30 seconds is reported as such. A pull that succeeds leaves the
+            image in the guest, so a retry on the retained fixture can pass: the answer of the first failure is the evidence."""
+            query = '/exapps/app_api/images/create?fromImage=ghcr.io%2Fnextcloud%2Ftest-deploy&tag=release'
+            try:
+                status, payload = self.fixture.request(query, SHARED_KEY, {'docker-engine-port': '24001'}, 'POST')
+            except Exception as error:
+                return 'the pull of ghcr.io/nextcloud/test-deploy:release through HaRP gave no answer: ' + repr(error)
+            return ('HTTP ' + str(status) + ' ' + payload.decode('utf-8', 'replace').replace(SHARED_KEY, '[SYNTHETIC-KEY]')[-1500:])
+
         def request(path, method='GET', body=None):
             headers = {'Authorization': authorization, 'OCS-APIRequest': 'true', 'Accept': 'application/json'}
             content = json.dumps(body).encode() if body is not None else None
@@ -750,6 +761,7 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
                                      + container_logs(php, 60)) from error
             payload = response.read()
             if response.status >= 400:
+                pull = ('\nPull of the test image in the private guest: ' + guest_pull()) if '/test_deploy' in path else ''
                 diagnostic = container_logs(php, 60)
                 diagnostic = diagnostic.replace(SHARED_KEY, '[SYNTHETIC-KEY]').replace(values['ADMIN_PASS'], '[SYNTHETIC-PASSWORD]')
                 raise AssertionError('The real Nextcloud AppAPI endpoint returned HTTP ' + str(response.status)
@@ -759,7 +771,7 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
                                      + '\nEnd of the log of the private VM:\n' + container_logs(vm, 40)
                                      + '\nEnd of the log of HaRP:\n'
                                      + container_logs(self.fixture.container('appapi-harp')[0], 30)
-                                     + '\nNextcloud PHP fixture log:\n' + diagnostic)
+                                     + pull + '\nNextcloud PHP fixture log:\n' + diagnostic)
             return json.loads(payload)
 
         networks = self.fixture.container('appapi-harp')[1]['NetworkSettings']['Networks']

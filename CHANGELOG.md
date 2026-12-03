@@ -1,5 +1,11 @@
 # Changelog
 
+- 2026-12-03 **1.1.39**
+    - A refused authenticated TURN allocation names the ERROR-CODE of the answer, and a failed TURN case adds the end of the log of the TURN service.
+    - A media journey without a decoded or audible stream names the participant and the measurements that were not positive.
+    - A failed deployment test of AppAPI adds the answer of the Docker engine of the private VM to a pull of the test image.
+    - `npm run test:talk-appapi` runs the end-to-end cases from the AppAPI runtime to the deployment tests in one journal.
+
 - 2026-12-01 **1.1.38**
     - The media browser runs in the new headless mode of the full Chromium, because Talk showed "No audio" with the headless shell; a call without a button for the video lists all visible buttons and the media devices of the page.
     - The Docker engine of the private test VM writes its log to the console of the VM. A failed AppAPI call of the deployment test reports the end of the logs of the VM and of HaRP, because the engine answered that it could not create the container of the deployment test.

@@ -345,6 +345,12 @@ def turn_cases(journey, prerequisite):
             TurnTransport(method).run(result)
             errors = [text for _, text in result.errors + result.failures]
             errors.extend('Skipped TURN case: ' + reason for _, reason in result.skipped)
+            if errors:
+                # the log of the TURN service names why it refused a request
+                log = subprocess.run(['docker', 'logs', '--tail', '60', identities[0]],
+                                     capture_output=True, text=True, timeout=30)
+                errors.append('End of the log of the TURN service:\n' + (log.stdout + log.stderr).replace(
+                    values['NEXTCLOUD_TURN_SECRET'], '[SYNTHETIC-SECRET]'))
             return result.testsRun, errors
         finally:
             for name, value in previous.items():

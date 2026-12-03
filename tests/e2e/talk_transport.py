@@ -57,6 +57,14 @@ def decoded_address(value, transaction):
     return str(ipaddress.ip_address(packed)), port
 
 
+def describe_error(attributes):
+    """The ERROR-CODE attribute of a STUN error response, such as `401 Unauthorized`."""
+    value = attributes.get(0x0009)
+    if value is None or len(value) < 4:
+        return 'the error response carries no ERROR-CODE attribute (attributes ' + ', '.join(hex(key) for key in sorted(attributes)) + ')'
+    return str((value[2] & 0x07) * 100 + value[3]) + ' ' + value[4:].decode('utf-8', 'replace')
+
+
 class TurnClient:
     def __init__(self, host, port, transport):
         self.transport = transport
@@ -119,7 +127,7 @@ class TurnTransport(unittest.TestCase):
         peer.bind((peer_host, 0))
         try:
             kind, transaction, allocated = client.authenticate(os.environ['TURN_TEST_SHARED_SECRET'])
-            self.assertEqual(kind, 0x0103, 'The authenticated TURN allocation failed')
+            self.assertEqual(kind, 0x0103, 'The authenticated TURN allocation failed: ' + describe_error(allocated))
             self.assertIn(0x0016, allocated)
             relay = decoded_address(allocated[0x0016], transaction)
             peer_address = peer.getsockname()
