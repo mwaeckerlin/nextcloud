@@ -62,7 +62,7 @@ def disk_lines(log):
     """The readings of the disk of the engine in the log of the private guest, the first and the last four, and the
     lines the guest wrote when it could not prepare that disk."""
     lines = log.splitlines()
-    readings = [line for line in lines if 'APPAPI_GUEST_DISK' in line]
+    readings = [line for line in lines if 'APPAPI_GUEST_DISK' in line or 'APPAPI_GUEST_PULL' in line]
     if len(readings) > 8:
         readings = readings[:4] + ['...'] + readings[-4:]
     failed = next((index for index, line in enumerate(lines) if 'data disk of the guest could not be prepared' in line), None)
@@ -855,6 +855,20 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
             checked = request('/index.php/apps/app_api/daemons/' + daemon + '/check', 'POST')
             if checked.get('success') is not True:
                 raise AssertionError('The actual Nextcloud daemon connection check failed')
+            # the guest pulls the image of the deployment test from its start (guest-init); the container is created
+            # when that pull has ended, because HaRP waits less for the creation than the emulated guest needs
+            pulled = time.monotonic() + 2400
+            while True:
+                guest = container_logs(vm, 20000)
+                if 'APPAPI_GUEST_PULL=ready' in guest:
+                    break
+                if 'APPAPI_GUEST_PULL=failed' in guest:
+                    raise AssertionError('The private guest could not pull the image of the deployment test:\n'
+                                         + guest[guest.index('APPAPI_GUEST_PULL=failed'):][:1500])
+                if time.monotonic() >= pulled:
+                    raise AssertionError('The pull of the image of the deployment test in the private guest did not end within '
+                                         '2400 seconds; the readings of its disk:\n' + '\n'.join(disk_lines(guest)))
+                time.sleep(10)
             started = request('/index.php/apps/app_api/daemons/' + daemon + '/test_deploy', 'POST')
             if not isinstance(started.get('status'), dict):
                 raise AssertionError('Test Deploy did not register a real ExApp status')

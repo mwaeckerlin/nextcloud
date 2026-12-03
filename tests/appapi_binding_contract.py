@@ -324,7 +324,7 @@ class AppAPIBinding(unittest.TestCase):
                         return result(command, json.dumps(networks))
                     return result(command, json.dumps({'State': {'Running': True}, 'NetworkSettings': {'Networks': networks}, 'Image': 'sha256:synthetic'}))
                 if command[:2] == ['docker', 'logs']:
-                    return result(command, 'The synthetic callback server rejected a stale DNS receipt')
+                    return result(command, 'The synthetic callback server rejected a stale DNS receipt\nAPPAPI_GUEST_PULL=ready')
                 if command[:3] == ['docker', 'exec', 'php']:
                     if 'APPAPI_DEPLOY_PROTOCOL=' in command[-1]:
                         legacy = "'deploy_config' => []" in command[-1]

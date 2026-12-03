@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-03 **1.1.46**
+    - The pipeline of 1.1.45 passed every Talk case, the media cases and the TURN cases included, and the data disk of the private AppAPI VM: it showed 16337788 KiB and 9.1 GB used when the deployment test failed, never full. The test ended in a 504 of HaRP after 8 minutes, `Timeout during container creation for 'nc_app_test-deploy'`, while the guest still pulled the PyTorch image of the deployment test. The guest now starts that pull with its start (`APPAPI_GUEST_PULL=ready` or `failed` in its log), and the deployment test waits up to 40 minutes for the end of the pull before it asks for the container.
+
 - 2026-12-03 **1.1.45**
     - The pipeline of 1.1.44 passed `talk.media.calls` (the wait now polls), and the measured causes of the other failures are fixed.
     - The end-to-end fixture reserves 301 relay ports for coturn in place of 41. Chrome asks the TURN server for a relay from every address of the host, which the log of the pipeline shows as 20 refusals with error 508 on one peer connection, and a call opens 4 peer connections: `talk.media.calls`, which now runs its 60 seconds, left the following cases `talk.turn.udp`, `talk.turn.tcp` and `talk.media.relay-calls` without a free port («create_relay_ioa_sockets: no available ports»).
