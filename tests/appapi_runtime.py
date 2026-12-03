@@ -768,6 +768,9 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
                                      + ': ' + path + '\nAnswer: ' + payload.decode('utf-8', 'replace')[:1500]
                                      .replace(SHARED_KEY, '[SYNTHETIC-KEY]').replace(values['ADMIN_PASS'], '[SYNTHETIC-PASSWORD]')
                                      + '\nWarnings and errors of nextcloud.log:\n' + nextcloud_log(php, 12)
+                                     + '\nDisk of the private guest, size, used and free kilobytes, with the result of its resize:\n'
+                                     + '\n'.join(line for line in container_logs(vm, 5000).splitlines()
+                                                if 'APPAPI_GUEST_DISK' in line or 'resize2fs' in line)[-3000:]
                                      + '\nEnd of the log of the private VM:\n' + container_logs(vm, 40)
                                      + '\nEnd of the log of HaRP:\n'
                                      + container_logs(self.fixture.container('appapi-harp')[0], 30)

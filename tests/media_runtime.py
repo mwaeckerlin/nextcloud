@@ -502,7 +502,12 @@ class MediaFixture:
                     raise AssertionError('The real media result requires non-silent decoded audio and decoded video; '
                                          'participant ' + str(index + 1) + ' of ' + str(len(participants))
                                          + ' measured no positive value for ' + json.dumps(missing, sort_keys=True)
-                                         + ' of ' + json.dumps({name: participant.get(name) for name in required}, sort_keys=True))
+                                         + ' of ' + json.dumps({name: participant.get(name) for name in required}, sort_keys=True)
+                                         + '; every participant: ' + json.dumps(
+                                             [{name: other.get(name) for name in required} for other in participants],
+                                             sort_keys=True)
+                                         + '; peer connections and their events of participant ' + str(index + 1) + ': '
+                                         + json.dumps(participant.get('diagnostic'), sort_keys=True))
                 if talk and not participant.get('remoteAddresses'):
                     raise AssertionError('The Talk audio measurements identify no actual Janus ICE candidate')
                 if relay and (not participant.get('localCandidateTypes') or set(participant['localCandidateTypes']) != {'relay'}):

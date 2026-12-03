@@ -11,6 +11,14 @@ if ! resize2fs /dev/vda > /run/resize2fs.log 2>&1; then
     echo 'resize2fs of the guest disk failed:'
     cat /run/resize2fs.log
 fi
+# size, used and free kilobytes of the root file system, at the start and every 15 seconds: the failure of a pull
+# names the disk the guest had
+(
+    while :; do
+        printf 'APPAPI_GUEST_DISK=%s\n' "$(df -k / | awk 'NR==2 {print $2" "$3" "$4}')"
+        sleep 15
+    done
+) &
 modprobe virtio_net
 ip link set lo up
 ip link set eth0 up

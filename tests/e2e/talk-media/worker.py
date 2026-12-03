@@ -71,11 +71,27 @@ def fixture_from(path):
 INSTRUMENT_PEERS = """(forceRelay = false) => {
   const NativePeerConnection = window.RTCPeerConnection
   window.__talkMediaPeers = []
+  // every creation, state change and close of a peer connection with its time, so that a call that delivered media and
+  // lost it names the peer connection that was replaced and what ended it
+  window.__talkMediaEvents = []
+  const record = (peer, event, detail) => window.__talkMediaEvents.push({ at: new Date().toISOString(),
+    peer: window.__talkMediaPeers.indexOf(peer), event, connection: peer.connectionState, ice: peer.iceConnectionState,
+    signaling: peer.signalingState, detail })
   window.RTCPeerConnection = class extends NativePeerConnection {
     constructor(...args) {
       if (forceRelay) args[0] = { ...(args[0] ?? {}), iceTransportPolicy: 'relay' }
       super(...args)
       window.__talkMediaPeers.push(this)
+      record(this, 'created', (args[0]?.iceServers ?? []).map(server => [].concat(server.urls ?? []).join(' ')).join(' | '))
+      this.addEventListener('connectionstatechange', () => record(this, 'connectionstatechange'))
+      this.addEventListener('iceconnectionstatechange', () => record(this, 'iceconnectionstatechange'))
+      this.addEventListener('icegatheringstatechange', () => record(this, 'icegatheringstatechange'))
+      this.addEventListener('icecandidateerror', event => record(this, 'icecandidateerror',
+        [event.errorCode, event.errorText, event.url].join(' ')))
+    }
+    close() {
+      record(this, 'close')
+      return super.close()
     }
     setConfiguration(configuration) {
       super.setConfiguration(forceRelay ? { ...configuration, iceTransportPolicy: 'relay' } : configuration)
@@ -113,6 +129,33 @@ TALK_STATS = """async expected => {
         result.framesDecoded += stat.framesDecoded ?? 0
       }
     })
+  }
+  return result
+}"""
+
+
+# every peer connection of the page with its states, its selected candidate pair and the media it carries: the
+# diagnostic of a call that did not deliver audio and video
+PEER_STATES = """async () => {
+  const result = []
+  for (const peer of window.__talkMediaPeers ?? []) {
+    const entry = { connection: peer.connectionState, ice: peer.iceConnectionState, signaling: peer.signalingState,
+      pair: null, media: [] }
+    if (peer.connectionState !== 'closed') {
+      const report = await peer.getStats()
+      const values = [...report.values()]
+      const transport = values.find(stat => stat.type === 'transport' && stat.selectedCandidatePairId)
+      const pair = transport ? report.get(transport.selectedCandidatePairId) : null
+      if (pair) {
+        const local = report.get(pair.localCandidateId)
+        const remote = report.get(pair.remoteCandidateId)
+        entry.pair = { state: pair.state, local: [local?.candidateType, local?.protocol, local?.address ?? local?.ip],
+          remote: [remote?.candidateType, remote?.protocol, remote?.address ?? remote?.ip] }
+      }
+      values.filter(stat => stat.type === 'inbound-rtp' || stat.type === 'outbound-rtp').forEach(stat => entry.media.push(
+        [stat.type, stat.kind, stat.bytesReceived ?? stat.bytesSent ?? 0, stat.framesDecoded ?? null, stat.totalAudioEnergy ?? null]))
+    }
+    result.push(entry)
   }
   return result
 }"""
@@ -273,6 +316,14 @@ class BrowserWorker:
         }''', arg={'janus_ips': self.fixture['janus_ips'], 'relay': relay}, timeout=self.fixture['timeout_ms'])
         return self.stats(page)
 
+    def diagnostic(self, page):
+        """What the page knows of its peer connections: their states, the selected candidate pairs, the media they
+        carry, and the events of every creation, state change and close with the time it happened."""
+        try:
+            return {'peers': page.evaluate(PEER_STATES), 'events': page.evaluate('() => window.__talkMediaEvents ?? []')}
+        except Exception as problem:
+            return {'unreadable': str(problem).splitlines()[0]}
+
     def talk(self, relay=False):
         variant = 'talk-relay' if relay else 'talk'
         base = self.fixture['nc_url']
@@ -332,9 +383,19 @@ class BrowserWorker:
             for page in pages:
                 self.join(page)
             for index, page in enumerate(pages):
-                measured = self.audible(page, relay=relay)
+                try:
+                    measured = self.audible(page, relay=relay)
+                except Exception as error:
+                    raise ProbeError(str(error).splitlines()[0] + ' | participant ' + str(index + 1)
+                                     + ' of the page, its peer connections and their events: '
+                                     + json.dumps(self.diagnostic(page))) from error
+                # what the peer connections of the page were doing at the moment of the measurement: a call that
+                # delivered media and then reports none names the state change that ended it
+                measured['diagnostic'] = self.diagnostic(page)
                 if relay and (not measured.get('localCandidateTypes') or set(measured['localCandidateTypes']) != {'relay'}):
-                    raise ProbeError('Both Talk participants must select a real TURN relay candidate')
+                    raise ProbeError('Both Talk participants must select a real TURN relay candidate; participant '
+                                     + str(index + 1) + ' selected ' + json.dumps(measured.get('localCandidateTypes'))
+                                     + ' | peer connections and their events: ' + json.dumps(measured['diagnostic']))
                 outcomes.append(measured)
                 page.screenshot(path=str(self.fixture['output_directory'] / f'{variant}-participant-{index + 1}.png'), full_page=True)
             if len(handshakes) < 2:
