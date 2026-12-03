@@ -155,10 +155,12 @@ class ShellJourney:
                 http = free_port(address)
                 turn = free_port(address, excluded=((http, http),))
                 janus = free_port(address, 9, udp=True, excluded=((turn, turn),))
-                relay = free_port(address, 9, udp=True, excluded=((turn, turn), (janus, janus + 8)))
+                # the 41 ports of the default range of the product: with 9, the allocations of the media journeys,
+                # which coturn keeps until they expire, left none for the TURN cases ("no available ports", error 508)
+                relay = free_port(address, 41, udp=True, excluded=((turn, turn), (janus, janus + 8)))
                 context = {'gateway': address, 'http': http, 'turn': turn,
                            'janus_min': janus, 'janus_max': janus + 8,
-                           'turn_min': relay, 'turn_max': relay + 8,
+                           'turn_min': relay, 'turn_max': relay + 40,
                            'owner': os.environ.get('PACTA_LOCK_HOLDER_MACHINE') or 'local-e2e-' + uuid.uuid4().hex,
                            'project': self.project, 'journal': str(getattr(self, 'journal', ROOT / '.test-results/complete.json'))}
                 write_atomic(self.context, context)

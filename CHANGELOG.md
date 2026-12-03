@@ -1,5 +1,9 @@
 # Changelog
 
+- 2026-12-03 **1.1.42**
+    - The end-to-end fixture reserves the 41 relay ports of the default range for coturn in place of 9. The log of the pipeline of 1.1.41 named the cause of the failed TURN cases: coturn answered the allocation with error 508, insufficient capacity, and logged «create_relay_ioa_sockets: no available ports», because the allocations of the media journeys held the 9 ports. The cases `talk.turn.udp`, `talk.turn.tcp` and `talk.media.relay-calls` depend on it.
+    - The private VM of the AppAPI test grows its disk from 2GiB to 16GiB (`APPAPI_VM_DISK_GIB`) when it starts: the guest engine stores every layer in full (storage driver vfs) and ran out of space while it extracted `ghcr.io/nextcloud/test-deploy:release`, which holds PyTorch («no space left on device»); the missing image then ended in the 404 of HaRP and the HTTP 500 of the deployment test.
+
 - 2026-12-03 **1.1.41**
     - The build argument `PHP_FPM_IMAGE` of `php-fpm/docker-compose.yml` is a mapping without a value in place of a list entry: the list form stopped the end-to-end fixture, which writes the rendered configuration again, with «build.args must be a mapping» (pipeline of 1.1.40, after the build had passed)
 

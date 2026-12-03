@@ -6,6 +6,11 @@ if ! mountpoint -q /dev; then mount -t devtmpfs devtmpfs /dev; fi
 mkdir -p /run /sys/fs/cgroup /etc/frp
 mount -t tmpfs tmpfs /run
 mount -t cgroup2 none /sys/fs/cgroup
+# the file of the disk was made larger than its file system when the guest was started: the file system grows to it
+if ! resize2fs /dev/vda > /run/resize2fs.log 2>&1; then
+    echo 'resize2fs of the guest disk failed:'
+    cat /run/resize2fs.log
+fi
 modprobe virtio_net
 ip link set lo up
 ip link set eth0 up

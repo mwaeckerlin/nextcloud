@@ -66,6 +66,12 @@ def launch():
     disk = Path('/data/docker.ext4')
     if not disk.is_file():
         raise ValueError('The private guest disk was not initialized')
+    # the image holds a disk of 2GiB; the engine of the guest stores every layer of an image in full (storage driver
+    # vfs), and the image of the deployment test of AppAPI, which holds PyTorch, filled the 2GiB ("no space left on
+    # device"). The file is sparse; the guest grows its file system to it at its start (guest-init).
+    size = int(os.environ.get('APPAPI_VM_DISK_GIB', '16')) * 2 ** 30
+    if disk.stat().st_size < size:
+        os.truncate(disk, size)
     arguments = ['qemu-system-x86_64', '-machine', 'q35,accel=tcg', '-cpu', 'max',
              '-smp', '2', '-m', '1024', '-nographic', '-no-reboot',
              '-qmp', 'unix:/tmp/appapi-vm.qmp,server=on,wait=off',
