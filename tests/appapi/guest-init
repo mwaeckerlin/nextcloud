@@ -6,16 +6,18 @@ if ! mountpoint -q /dev; then mount -t devtmpfs devtmpfs /dev; fi
 mkdir -p /run /sys/fs/cgroup /etc/frp
 mount -t tmpfs tmpfs /run
 mount -t cgroup2 none /sys/fs/cgroup
-# the file of the disk was made larger than its file system when the guest was started: the file system grows to it
-if ! resize2fs /dev/vda > /run/resize2fs.log 2>&1; then
-    echo 'resize2fs of the guest disk failed:'
-    cat /run/resize2fs.log
+# the engine keeps its layers on a disk of its own, the second virtio disk, so the 2GiB of the root file system, which
+# holds the guest, do not limit it
+mkdir -p /var/lib/docker
+if ! { mount -t ext4 /dev/vdb /var/lib/docker || { mkfs.ext4 -q -F /dev/vdb && mount -t ext4 /dev/vdb /var/lib/docker; }; } > /run/datadisk.log 2>&1; then
+    echo 'the data disk of the guest could not be prepared:'
+    cat /run/datadisk.log
 fi
-# size, used and free kilobytes of the root file system, at the start and every 15 seconds: the failure of a pull
-# names the disk the guest had
+# size, used and free kilobytes of the file system of the engine, at the start and every 15 seconds: the failure of a
+# pull names the disk the guest had
 (
     while :; do
-        printf 'APPAPI_GUEST_DISK=%s\n' "$(df -k / | awk 'NR==2 {print $2" "$3" "$4}')"
+        printf 'APPAPI_GUEST_DISK=%s\n' "$(df -k /var/lib/docker | awk 'NR==2 {print $2" "$3" "$4}')"
         sleep 15
     done
 ) &

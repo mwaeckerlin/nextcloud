@@ -66,18 +66,20 @@ def launch():
     disk = Path('/data/docker.ext4')
     if not disk.is_file():
         raise ValueError('The private guest disk was not initialized')
-    # the image holds a disk of 2GiB; the engine of the guest stores every layer of an image in full (storage driver
-    # vfs), and the image of the deployment test of AppAPI, which holds PyTorch, filled the 2GiB ("no space left on
-    # device"). The file is sparse; the guest grows its file system to it at its start (guest-init).
-    size = int(os.environ.get('APPAPI_VM_DISK_GIB', '16')) * 2 ** 30
-    if disk.stat().st_size < size:
-        os.truncate(disk, size)
+    # the disk of the guest root holds 2GiB; the engine of the guest stores every layer of an image in full (storage
+    # driver vfs), and the image of the deployment test of AppAPI, which holds PyTorch, filled it ("no space left on
+    # device"). The engine therefore gets a disk of its own: a sparse file, which the guest formats and mounts at
+    # /var/lib/docker at its start (guest-init). The pipeline of 1.1.43 showed that growing the root disk in place left it
+    # at 2GiB.
+    with open('/data/docker-data.img', 'ab') as data:
+        data.truncate(int(os.environ.get('APPAPI_VM_DISK_GIB', '16')) * 2 ** 30)
     arguments = ['qemu-system-x86_64', '-machine', 'q35,accel=tcg', '-cpu', 'max',
              '-smp', '2', '-m', '1024', '-nographic', '-no-reboot',
              '-qmp', 'unix:/tmp/appapi-vm.qmp,server=on,wait=off',
              '-kernel', '/vm/vmlinuz', '-initrd', '/vm/initramfs',
              '-append', 'console=ttyS0 root=/dev/vda rw rootfstype=ext4 rootflags=rw modules=virtio_blk,ext4 init=/fixture-init fixture_metadata=' + metadata,
              '-drive', 'file=' + str(disk) + ',if=virtio,format=raw',
+             '-drive', 'file=/data/docker-data.img,if=virtio,format=raw',
              '-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0']
     os.execvp(arguments[0], arguments)
 

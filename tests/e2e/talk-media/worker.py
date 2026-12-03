@@ -8,6 +8,7 @@ import re
 import secrets
 import socket
 import sys
+import time
 from urllib.parse import quote, urlsplit
 
 from playwright.sync_api import sync_playwright
@@ -306,15 +307,24 @@ class BrowserWorker:
         return page.evaluate(TALK_STATS, self.fixture['janus_ips'])
 
     def audible(self, page, relay=False):
-        page.wait_for_function('''async settings => {
-            const measured = await (''' + TALK_STATS + ''')(settings.janus_ips)
-            return measured.sentBytes > 0 && measured.receivedBytes > 0
-              && measured.receivedSamples > 0 && measured.audioEnergy > 0
-              && measured.sentVideoBytes > 0 && measured.receivedVideoBytes > 0 && measured.framesDecoded > 0
-              && (!settings.relay || (measured.localCandidateTypes.length > 0
-                && measured.localCandidateTypes.every(kind => kind === 'relay')))
-        }''', arg={'janus_ips': self.fixture['janus_ips'], 'relay': relay}, timeout=self.fixture['timeout_ms'])
-        return self.stats(page)
+        """Polls the statistics of the page until audio and video were delivered, and returns the measurement that
+        showed it. The polling runs here: `page.wait_for_function` with an async function never polled, because the
+        promise the function returns is truthy at once, so the old wait ended after its first evaluation and the
+        measurement after it came a moment after the join, before any media had flowed (talk.media.calls and
+        talk.media.relay-calls: the participant measured last had the audio samples of 0.3 seconds and no video)."""
+        deadline = time.monotonic() + self.fixture['timeout_ms'] / 1000
+        while True:
+            measured = self.stats(page)
+            if (measured['sentBytes'] > 0 and measured['receivedBytes'] > 0 and measured['receivedSamples'] > 0
+                    and measured['audioEnergy'] > 0 and measured['sentVideoBytes'] > 0
+                    and measured['receivedVideoBytes'] > 0 and measured['framesDecoded'] > 0
+                    and (not relay or (measured['localCandidateTypes']
+                                       and all(kind == 'relay' for kind in measured['localCandidateTypes'])))):
+                return measured
+            if time.monotonic() >= deadline:
+                raise TimeoutError('The media did not arrive within ' + str(self.fixture['timeout_ms'])
+                                   + ' ms; the last measurement: ' + json.dumps(measured))
+            time.sleep(0.5)
 
     def diagnostic(self, page):
         """What the page knows of its peer connections: their states, the selected candidate pairs, the media they

@@ -58,6 +58,17 @@ def container_logs(identity, lines):
     return (result.stdout + result.stderr).replace(SHARED_KEY, '[SYNTHETIC-KEY]')
 
 
+def disk_lines(log):
+    """The readings of the disk of the engine in the log of the private guest, the first and the last four, and the
+    lines the guest wrote when it could not prepare that disk."""
+    lines = log.splitlines()
+    readings = [line for line in lines if 'APPAPI_GUEST_DISK' in line]
+    if len(readings) > 8:
+        readings = readings[:4] + ['...'] + readings[-4:]
+    failed = next((index for index, line in enumerate(lines) if 'data disk of the guest could not be prepared' in line), None)
+    return readings + (lines[failed:failed + 6] if failed is not None else [])
+
+
 def nextcloud_log(identity, entries):
     """The messages of the last error and warning entries of nextcloud.log in the container."""
     code = ('foreach (array_slice(@file("/app/data/nextcloud.log") ?: [], -400) as $line) { $e = json_decode($line, true); '
@@ -768,9 +779,9 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
                                      + ': ' + path + '\nAnswer: ' + payload.decode('utf-8', 'replace')[:1500]
                                      .replace(SHARED_KEY, '[SYNTHETIC-KEY]').replace(values['ADMIN_PASS'], '[SYNTHETIC-PASSWORD]')
                                      + '\nWarnings and errors of nextcloud.log:\n' + nextcloud_log(php, 12)
-                                     + '\nDisk of the private guest, size, used and free kilobytes, with the result of its resize:\n'
-                                     + '\n'.join(line for line in container_logs(vm, 5000).splitlines()
-                                                if 'APPAPI_GUEST_DISK' in line or 'resize2fs' in line)[-3000:]
+                                     + '\nDisk of the engine of the private guest, size, used and free kilobytes, the first and the last '
+                                     + 'readings, and what the guest said of preparing it:\n'
+                                     + '\n'.join(disk_lines(container_logs(vm, 5000)))
                                      + '\nEnd of the log of the private VM:\n' + container_logs(vm, 40)
                                      + '\nEnd of the log of HaRP:\n'
                                      + container_logs(self.fixture.container('appapi-harp')[0], 30)
