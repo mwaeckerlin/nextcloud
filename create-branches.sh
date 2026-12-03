@@ -24,7 +24,9 @@ git pull --ff-only origin "$BASE_BRANCH"
 for version in "${VERSIONS[@]}"; do
     branch="new-$version"
     source_file="latest-${version}.tar.bz2"
-    # Nextcloud 30 refuses PHP 8.4 and newer; 31 and 32 refuse PHP 8.5.
+    # Nextcloud 30 refuses PHP 8.4 and newer; 31 and 32 refuse PHP 8.5. Every other
+    # version leaves the Dockerfile without a tag: its build takes the newest PHP the
+    # release accepts from scripts/php-image.py, through `pre-build` of the workflow.
     php_fpm_image=""
     case "$version" in
         30) php_fpm_image="mwaeckerlin/php-fpm:8.3" ;;

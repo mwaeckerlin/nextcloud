@@ -1,6 +1,6 @@
 {
   "name": "@mwaeckerlin/nextcloud",
-  "version": "1.1.39",
+  "version": "1.1.40",
   "scripts": {
     "sync:examples": "python3 scripts/sync-example-images.py",
     "version": "npm run sync:examples -- --stage",
@@ -19,7 +19,7 @@
     "test:image": "npm run build && npm run test:contract",
     "test:branches": "python3 tests/branch-rules.py",
     "test:log-filter": "python3 tests/e2e/known-log-errors.py --self-test",
-    "test:backend": "python3 tests/regression.py --suite backend-compose --suite appapi-compose --suite example-tags --suite talk-settings --suite runner",
+    "test:backend": "python3 tests/regression.py --suite backend-compose --suite appapi-compose --suite example-tags --suite php-image --suite talk-settings --suite runner",
     "test:oidc:contract": "python3 tests/regression.py --suite oidc-contract",
     "test:oidc:runtime": "python3 tests/regression.py --suite oidc",
     "test:oidc": "python3 tests/regression.py --suite oidc-contract --suite oidc",

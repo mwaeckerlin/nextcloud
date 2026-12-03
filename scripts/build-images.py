@@ -107,6 +107,26 @@ def command(arguments, root, environment):
     return result.stdout
 
 
+def php_image(root):
+    """The PHP image for the build of php-fpm: the one the caller exports in PHP_FPM_IMAGE (the pre-build command of the
+    workflow does), else the one scripts/php-image.py derives from the release; None where the Dockerfile pins its own."""
+    given = os.environ.get('PHP_FPM_IMAGE')
+    script = root / 'scripts/php-image.py'
+    if given or not script.is_file():
+        return given or None
+    try:
+        result = subprocess.run([sys.executable, str(script), '--dockerfile', str(root / 'php-fpm/Dockerfile')],
+                                capture_output=True, text=True, timeout=900)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError('The PHP image of php-fpm cannot be chosen: no answer within 900 seconds') from error
+    if result.returncode:
+        raise RuntimeError('The PHP image of php-fpm cannot be chosen:\n' + result.stdout + result.stderr)
+    for line in result.stdout.splitlines():
+        if line.startswith('PHP_FPM_IMAGE='):
+            return line.split('=', 1)[1]
+    return None
+
+
 def compose_configuration(root, docker, environment):
     prefix = [docker, 'compose', '--parallel', '2', '--env-file', str(root / '.env.sample'),
               '-f', str(root / 'docker-compose.yml'), '--profile', 'appapi']
@@ -175,6 +195,10 @@ def main(arguments=None):
             raise ValueError('Build required: the locally selected image identities differ from the recorded build')
         print('Build verified: ' + str(len(images)) + ' images match their recorded build inputs')
         return 0
+    image = php_image(root)
+    if image:
+        environment['PHP_FPM_IMAGE'] = image
+        print('PHP image of php-fpm: ' + image, flush=True)
     print('Building the Compose images from .env.sample with the optional AppAPI image', flush=True)
     output = command([*prefix, 'build', '--pull'], root, environment)
     print(output, end='', flush=True)

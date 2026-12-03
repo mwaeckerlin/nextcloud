@@ -27,12 +27,12 @@ if compile(_MAIN_BYTES, _ACTUAL_MODULE_CODE.co_filename, 'exec') != _ACTUAL_MODU
 LOADED_SOURCES[str(_MAIN_PATH.relative_to(ROOT))] = hashlib.sha256(_MAIN_BYTES).hexdigest()
 sys.modules.setdefault('regression', sys.modules[__name__])
 SUITES = ('integrity', 'branch', 'log-filter', 'backend-compose', 'appapi-compose',
-          'example-tags', 'runner', 'build', 'ownership', 'runtime-refresh', 'polling', 'prepare-images',
+          'example-tags', 'php-image', 'runner', 'build', 'ownership', 'runtime-refresh', 'polling', 'prepare-images',
           'cleanup', 'appapi-binding', 'media-binding', 'office-worker', 'office-selectors', 'office-process', 'e2e-fixture', 'e2e-state', 'talk-settings', 'appapi-process', 'appapi-patch', 'image', 'appapi-runtime', 'oidc-contract', 'oidc', 'e2e')
 MODULES = {'integrity': 'integrity-contract.py', 'branch': 'branch-rules.py', 'log-filter': 'e2e/known-log-errors.py',
            'backend-compose': 'backend-compose-contract.py',
            'appapi-compose': 'appapi-compose-contract.py',
-           'example-tags': 'example-tags-contract.py', 'runner': 'runner-contract.py',
+           'example-tags': 'example-tags-contract.py', 'php-image': 'php-image-contract.py', 'runner': 'runner-contract.py',
            'build': 'build-contract.py', 'appapi-runtime': 'appapi_runtime.py',
            'ownership': 'ownership-contract.py', 'prepare-images': 'prepare-images-contract.py',
            'runtime-refresh': 'runtime_refresh_contract.py',

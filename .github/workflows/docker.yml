@@ -51,6 +51,7 @@ jobs:
     with:
       version-base: new
       version-branches: ./create-branches.sh
+      pre-build: test ! -f scripts/php-image.py || python3 scripts/php-image.py >> "$GITHUB_ENV"
       test: |
         set -e
         cleanup() {
