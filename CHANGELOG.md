@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-10 **1.1.49**
+    - The pipeline of 1.1.48 passed both deployment cases of the native test deploy and failed `appapi.runtime.legacy-test-deploy` with `docker network connect --ip` answering `Address already in use` for the first free address of the subnet. The selected callback address of the legacy deployment now comes from the top of the subnet (`10.201.<n>.254` downwards) while Docker assigns from the bottom, and `tests/appapi_binding_contract.py` expects it.
+
 - 2026-12-10 **1.1.48**
     - The pipeline of 1.1.47 passed `appapi.runtime.actual-test-deploy` on amd64, the case that failed in 1.1.46, and failed the next case, `appapi.runtime.legacy-test-deploy`: `docker network connect --ip` answered `user specified IP address is supported only when connecting to networks with user configured subnets`. The network `fixture` of the AppAPI runtime test now has a subnet `10.201.<n>.0/24`, derived from the owner of the run, and `tests/appapi_binding_contract.py` checks it.
 

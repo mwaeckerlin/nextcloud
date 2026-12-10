@@ -725,7 +725,9 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
                     raise AssertionError('A callback container address lies outside its private network')
                 occupied.add(address)
         for subnet in subnets:
-            for address in subnet.hosts():
+            # Docker hands out addresses from the bottom of the subnet; the selected address comes from the top, where no
+            # endpoint of the native deployment (also a just disconnected one) can still hold it
+            for address in reversed(list(subnet.hosts())):
                 if address not in occupied:
                     return str(address)
         raise AssertionError('The owned callback network has no free IPv4 address distinct from the native callback')

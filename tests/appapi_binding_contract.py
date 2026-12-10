@@ -215,7 +215,7 @@ class AppAPIBinding(unittest.TestCase):
             e2e.mkdir()
             owner, project, network = 'synthetic-callback-owner', 'synthetic-nextcloud', 'synthetic-appapi-network'
             fixture_project = 'synthetic-appapi-project'
-            first, second = '172.30.6.6', '172.30.6.7'
+            first, second = '172.30.6.6', '172.30.6.254'
             addresses = {'appapi-harp-container': '172.30.6.2', 'proxy-container': '172.30.6.3',
                          'observer-container': '172.30.6.4', 'vm-container': '172.30.6.5'}
             links, commands = {}, []
