@@ -59,13 +59,25 @@ class Observer(BaseHTTPRequestHandler):
             response = urllib.request.urlopen(request, timeout=90)
         except urllib.error.HTTPError as error:
             response = error
+        except Exception as error:
+            # a failure of the engine reaches AppAPI as a complete answer with its cause, and the log of the observer names it
+            print('legacy engine: ' + self.command + ' ' + self.path + ' failed: ' + repr(error), flush=True)
+            self.send_json(502, {'message': 'The engine of the private guest failed: ' + repr(error)})
+            return True
+        print('legacy engine: ' + self.command + ' ' + self.path + ' answered ' + str(response.status), flush=True)
         with response:
             self.send_response(response.status)
             self.send_header('Content-Type', response.headers.get('Content-Type', 'application/json'))
             length = response.headers.get('Content-Length')
-            self.send_header('Content-Length', length) if length is not None else self.send_header('Transfer-Encoding', 'chunked')
+            # no body follows a 204 or 304 answer, which the engine sends without a length (the terminating chunk of a
+            # chunked answer would be read as the status line of the next request on the same connection)
+            bodyless = response.status in (204, 304)
+            if length is not None:
+                self.send_header('Content-Length', length)
+            elif not bodyless:
+                self.send_header('Transfer-Encoding', 'chunked')
             self.end_headers()
-            if self.command != 'HEAD':
+            if self.command != 'HEAD' and not bodyless:
                 while True:
                     chunk = response.read1(65536)
                     if not chunk:

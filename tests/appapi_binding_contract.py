@@ -55,6 +55,8 @@ DEFINITION_INPUTS = {
     'test_vm_initramfs_uses_the_matching_kernel_modules': ('tests/appapi/build-initramfs.py',),
     'test_legacy_stream_delivers_a_small_chunk_before_upstream_completion': ('tests/appapi/observer.py',),
     'test_legacy_http_refuses_missing_and_invalid_credentials': ('tests/appapi/observer.py',),
+    'test_legacy_observer_answers_an_engine_failure_with_its_cause': ('tests/appapi/observer.py',),
+    'test_legacy_observer_sends_no_body_after_an_answer_without_content': ('tests/appapi/observer.py',),
     'test_dns_receipt_is_bound_to_the_current_published_callback': ('tests/appapi/observer.py',),
     'test_testdeploy_waits_for_the_new_callback_address_before_registration':
         ('tests/appapi_runtime.py', 'tests/media_runtime.py', 'tests/appapi/observer.py', 'tests/appapi/guest-init'),
@@ -560,6 +562,61 @@ class AppAPIBinding(unittest.TestCase):
                         self.assertEqual(handler.wfile.getvalue(), b'{"Id":"synthetic"}')
                     else:
                         self.assertEqual(requests, [])
+
+    def test_legacy_observer_sends_no_body_after_an_answer_without_content(self):
+        # the engine answers the removal of a container with 204 and no length; a terminating chunk after it is read as
+        # the status line of the next request on the same connection (cURL error 8 at the container creation)
+        with tempfile.TemporaryDirectory(prefix='appapi-legacy-204-') as folder:
+            namespace = selected_observer(Path(folder))
+            (Path(folder) / 'legacy-engine').write_text(json.dumps({'user': 'app_api_haproxy_user',
+                'shared_key': 'synthetic-204-key', 'engine_port': 24001, 'port': 23017}))
+            handler = object.__new__(namespace['Observer'])
+            handler.command, handler.path = 'DELETE', '/v1.44/containers/nc_app_test-deploy'
+            handler.headers = {'Authorization': 'Basic ' + base64.b64encode(b'app_api_haproxy_user:synthetic-204-key').decode()}
+            handler.rfile, handler.wfile = io.BytesIO(), io.BytesIO()
+            status, headers = [], {}
+            handler.send_response = status.append
+            handler.send_header = lambda name, value: headers.update({name: value})
+            handler.end_headers = lambda: None
+
+            class NoContent:
+                status = 204
+                headers = {'Content-Type': 'application/json'}
+
+                def read1(self, _count=-1):
+                    return b''
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_arguments):
+                    return False
+
+            with patch.object(namespace['urllib'].request, 'urlopen', return_value=NoContent()), redirect_stdout(io.StringIO()):
+                handler.do_DELETE()
+            self.assertEqual(status, [204])
+            self.assertNotIn('Transfer-Encoding', headers)
+            self.assertEqual(handler.wfile.getvalue(), b'')
+
+    def test_legacy_observer_answers_an_engine_failure_with_its_cause(self):
+        with tempfile.TemporaryDirectory(prefix='appapi-legacy-failure-') as folder:
+            namespace = selected_observer(Path(folder))
+            (Path(folder) / 'legacy-engine').write_text(json.dumps({'user': 'app_api_haproxy_user',
+                'shared_key': 'synthetic-failure-key', 'engine_port': 24001, 'port': 23017}))
+            handler = object.__new__(namespace['Observer'])
+            handler.command, handler.path = 'POST', '/v1.44/containers/create?name=synthetic-container'
+            handler.headers = {'Authorization': 'Basic ' + base64.b64encode(b'app_api_haproxy_user:synthetic-failure-key').decode(),
+                               'Content-Length': '2', 'Content-Type': 'application/json'}
+            handler.rfile, handler.wfile = io.BytesIO(b'{}'), io.BytesIO()
+            status, headers = [], {}
+            handler.send_response = status.append
+            handler.send_header = lambda name, value: headers.update({name: value})
+            handler.end_headers = lambda: None
+            with patch.object(namespace['urllib'].request, 'urlopen', side_effect=TimeoutError('synthetic engine timeout')), \
+                    redirect_stdout(io.StringIO()):
+                handler.do_POST()
+            self.assertEqual(status, [502])
+            self.assertIn('synthetic engine timeout', json.loads(handler.wfile.getvalue())['message'])
 
     def test_legacy_monitor_checks_real_forwarding_and_rejects_invalid_ports(self):
         selected = regression.inside_root(ROOT / 'tests/appapi/vm-launch.py', ROOT.resolve())

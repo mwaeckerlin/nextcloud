@@ -893,7 +893,11 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
                     raise AssertionError('The pull of the image of the deployment test in the private guest did not end within '
                                          '2400 seconds; the readings of its disk:\n' + '\n'.join(disk_lines(guest)))
                 time.sleep(10)
-            started = request('/index.php/apps/app_api/daemons/' + daemon + '/test_deploy', 'POST')
+            try:
+                started = request('/index.php/apps/app_api/daemons/' + daemon + '/test_deploy', 'POST')
+            except Exception as error:
+                raise AssertionError('The real Test Deploy could not start: ' + str(error) + '\n'
+                                     + guest_evidence(self.fixture, receipt, address)) from error
             if not isinstance(started.get('status'), dict):
                 raise AssertionError('Test Deploy did not register a real ExApp status')
             # the pull of the image took 8 minutes on amd64 in the pipeline of 1.1.45 and 1.2 to 1.7 times as long on
