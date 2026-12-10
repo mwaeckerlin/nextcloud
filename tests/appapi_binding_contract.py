@@ -596,6 +596,8 @@ class AppAPIBinding(unittest.TestCase):
                 handler.do_DELETE()
             self.assertEqual(status, [204])
             self.assertNotIn('Transfer-Encoding', headers)
+            self.assertEqual(headers['Connection'], 'close')
+            self.assertTrue(handler.close_connection)
             self.assertEqual(handler.wfile.getvalue(), b'')
 
     def test_legacy_observer_answers_an_engine_failure_with_its_cause(self):

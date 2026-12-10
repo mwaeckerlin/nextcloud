@@ -17,6 +17,20 @@ METADATA.mkdir(parents=True, exist_ok=True)
 GUEST_STATE = {'dns_ready': False, 'dns_address': None}
 
 
+class Recorder:
+    """The output stream of an answer, which keeps its first bytes for the log."""
+
+    def __init__(self, stream):
+        self.stream, self.head = stream, b''
+
+    def write(self, data):
+        self.head += bytes(data)[:200 - len(self.head)]
+        return self.stream.write(data)
+
+    def flush(self):
+        return self.stream.flush()
+
+
 class Observer(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
@@ -64,9 +78,16 @@ class Observer(BaseHTTPRequestHandler):
             print('legacy engine: ' + self.command + ' ' + self.path + ' failed: ' + repr(error), flush=True)
             self.send_json(502, {'message': 'The engine of the private guest failed: ' + repr(error)})
             return True
-        print('legacy engine: ' + self.command + ' ' + self.path + ' answered ' + str(response.status), flush=True)
+        print('legacy engine: ' + self.command + ' ' + self.path + ' answered ' + str(response.status)
+              + ' (request headers ' + repr(sorted(self.headers.keys())) + ', engine headers ' + repr(sorted(response.headers.keys())) + ')',
+              flush=True)
+        # one request per connection: no state of an earlier answer can precede the status line of the next one
+        self.close_connection = True
+        written = Recorder(self.wfile)
+        self.wfile = written
         with response:
             self.send_response(response.status)
+            self.send_header('Connection', 'close')
             self.send_header('Content-Type', response.headers.get('Content-Type', 'application/json'))
             length = response.headers.get('Content-Length')
             # no body follows a 204 or 304 answer, which the engine sends without a length (the terminating chunk of a
@@ -87,6 +108,8 @@ class Observer(BaseHTTPRequestHandler):
                 if length is None:
                     self.wfile.write(b'0\r\n\r\n')
                     self.wfile.flush()
+        print('legacy engine: the first bytes sent to AppAPI: ' + repr(written.head), flush=True)
+        self.wfile = written.stream
         return True
 
     def do_GET(self):
