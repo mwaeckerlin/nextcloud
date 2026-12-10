@@ -635,6 +635,16 @@ class AppAPIBinding(unittest.TestCase):
         self.assertRegex(before, r'grep -qw overlay /proc/filesystems; then storage_driver=overlay2; else storage_driver=vfs; fi')
         self.assertIn('APPAPI_GUEST_STORAGE={{.Driver}}', script)
 
+    def test_fixture_network_has_a_configured_subnet_so_that_the_legacy_callback_can_select_its_address(self):
+        # docker network connect --ip fails on a network without a configured subnet (pipeline of 1.1.47, amd64:
+        # appapi.runtime.legacy-test-deploy)
+        script = regression.inside_root(ROOT / 'tests/appapi_runtime.py', ROOT.resolve()).read_text()
+        start = script.index("'networks': {'fixture': {'labels': labels, 'ipam'")
+        definition = script[start:script.index("'secrets'", start)]
+        self.assertIn("'subnet': '10.201.'", definition)
+        self.assertIn('self.owner', definition)
+        self.assertIn("'--ip', callback", script)
+
     def registration(self, docker_url):
         module = selected_runtime()
         with tempfile.TemporaryDirectory(prefix='appapi-deploy-protocol-') as folder:

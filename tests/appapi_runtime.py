@@ -286,7 +286,10 @@ class HarpFixture:
         self.state['images'] = {'observer': observer_image, 'vm': vm_image}
         configuration = {'services': {'appapi-harp': harp, 'proxy': proxy, 'observer': observer},
                          'volumes': {'harp-certs': {'labels': labels}},
-                         'networks': {'fixture': {'labels': labels}},
+                         # docker connect --ip (the selected callback address of the legacy deployment) works only on a
+                         # network with a configured subnet; the subnet derives from the owner so that fixtures do not collide
+                         'networks': {'fixture': {'labels': labels, 'ipam': {'config': [{
+                             'subnet': '10.201.' + str(int(hashlib.sha256(self.owner.encode()).hexdigest()[:4], 16) % 256) + '.0/24'}]}}},
                          'secrets': {'nextcloud_harp_secret': {'file': str(secret)}}}
         base_definition = hashlib.sha256(json.dumps(configuration, sort_keys=True).encode()).hexdigest()
         unchanged = self.state.get('base_definition') == base_definition and self.compose_file.is_file()
