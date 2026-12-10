@@ -86,7 +86,8 @@ def launch():
              '-append', 'console=ttyS0 root=/dev/vda rw rootfstype=ext4 rootflags=rw modules=virtio_blk,ext4 init=/fixture-init fixture_metadata=' + metadata,
              '-drive', 'file=' + str(disk) + ',if=virtio,format=raw',
              '-drive', 'file=/data/docker-data.img,if=virtio,format=raw',
-             '-netdev', 'user,id=net0', '-device', 'virtio-net-pci,netdev=net0']
+             # the engine of the guest for the legacy daemon (guest-init, observer.py)
+             '-netdev', 'user,id=net0,hostfwd=tcp:0.0.0.0:2375-10.0.2.15:2375', '-device', 'virtio-net-pci,netdev=net0']
     os.execvp(arguments[0], arguments)
 
 

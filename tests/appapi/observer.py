@@ -49,10 +49,12 @@ class Observer(BaseHTTPRequestHandler):
             self.send_json(403, {'error': 'The legacy engine requires its synthetic Basic credentials'})
             return True
         content = self.rfile.read(int(self.headers.get('Content-Length', '0')))
-        request = urllib.request.Request('http://appapi-harp:8780/exapps/app_api' + self.path,
+        # the engine of the private guest, as a Docker Socket Proxy gives it to AppAPI: HaRP answers only inspection, logs
+        # and image pulls on its engine route (`docker_engine_backend` of haproxy.cfg.template) and denies the volume and
+        # container creation that the legacy daemon type sends
+        request = urllib.request.Request('http://legacy-engine:2375' + self.path,
             data=content if content else None, method=self.command,
-            headers={'Content-Type': self.headers.get('Content-Type', 'application/json'),
-                     'harp-shared-key': key, 'docker-engine-port': '24001'})
+            headers={'Content-Type': self.headers.get('Content-Type', 'application/json')})
         try:
             response = urllib.request.urlopen(request, timeout=90)
         except urllib.error.HTTPError as error:

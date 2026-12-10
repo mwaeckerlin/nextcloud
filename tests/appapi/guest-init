@@ -45,7 +45,7 @@ fi
 # overlay2 shares the layers; vfs stays the fallback of a kernel without overlayfs.
 modprobe overlay > /dev/null 2>&1 || true
 if grep -qw overlay /proc/filesystems; then storage_driver=overlay2; else storage_driver=vfs; fi
-dockerd --host=unix:///run/docker.sock --storage-driver="$storage_driver" --iptables=false --ip6tables=false --bridge=none --ip-masq=false --userland-proxy=false > /run/dockerd.log 2>&1 &
+dockerd --host=unix:///run/docker.sock --host=tcp://0.0.0.0:2375 --storage-driver="$storage_driver" --iptables=false --ip6tables=false --bridge=none --ip-masq=false --userland-proxy=false > /run/dockerd.log 2>&1 &
 tail -n +1 -f /run/dockerd.log &
 deadline=180
 until docker info > /dev/null 2>&1; do

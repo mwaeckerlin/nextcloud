@@ -11,6 +11,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import struct
@@ -456,7 +457,7 @@ class AppAPIBinding(unittest.TestCase):
             original_urlopen = namespace['urllib'].request.urlopen
 
             def upstream_boundary(query, **keywords):
-                self.assertEqual(query.full_url, 'http://appapi-harp:8780/exapps/app_api/v1.41/images/create')
+                self.assertEqual(query.full_url, 'http://legacy-engine:2375/v1.41/images/create')
                 local = namespace['urllib'].request.Request('http://127.0.0.1:' + str(upstream.server_port)
                     + '/v1.41/images/create', data=query.data, headers=dict(query.header_items()), method=query.get_method())
                 return original_urlopen(local, **keywords)
@@ -550,12 +551,12 @@ class AppAPIBinding(unittest.TestCase):
                     if authorization == expected:
                         self.assertEqual(len(requests), 1)
                         self.assertEqual(requests[0].full_url,
-                            'http://appapi-harp:8780/exapps/app_api/v1.41/containers/create?name=synthetic-container')
+                            'http://legacy-engine:2375/v1.41/containers/create?name=synthetic-container')
                         self.assertEqual(requests[0].get_method(), 'POST')
                         self.assertEqual(requests[0].data, payload)
                         actual_headers = {name.lower(): value for name, value in requests[0].header_items()}
-                        self.assertEqual(actual_headers['harp-shared-key'], 'synthetic-adapter-key')
-                        self.assertEqual(actual_headers['docker-engine-port'], '24001')
+                        self.assertNotIn('harp-shared-key', actual_headers)
+                        self.assertNotIn('authorization', actual_headers)
                         self.assertEqual(handler.wfile.getvalue(), b'{"Id":"synthetic"}')
                     else:
                         self.assertEqual(requests, [])
@@ -620,7 +621,8 @@ class AppAPIBinding(unittest.TestCase):
         self.assertIn('-qmp', arguments)
         self.assertEqual(arguments[arguments.index('-qmp') + 1],
                          'unix:/tmp/appapi-vm.qmp,server=on,wait=off')
-        self.assertEqual(arguments[arguments.index('-netdev') + 1], 'user,id=net0')
+        # the guest engine for the legacy daemon: HaRP denies the volume and container creation of the legacy daemon type
+        self.assertEqual(arguments[arguments.index('-netdev') + 1], 'user,id=net0,hostfwd=tcp:0.0.0.0:2375-10.0.2.15:2375')
         self.assertEqual(arguments[arguments.index('-machine') + 1], 'q35,accel=tcg')
 
     def test_guest_engine_shares_layers_so_that_haproxy_creates_the_container_within_its_60_seconds(self):
@@ -631,9 +633,28 @@ class AppAPIBinding(unittest.TestCase):
         # vfs copies the whole PyTorch image into the writable layer of each container (63 s, HaRP answered 504)
         self.assertNotIn('--storage-driver=vfs', line)
         self.assertIn('--storage-driver="$storage_driver"', line)
+        self.assertIn('--host=tcp://0.0.0.0:2375', line)
         self.assertIn('modprobe overlay', before)
         self.assertRegex(before, r'grep -qw overlay /proc/filesystems; then storage_driver=overlay2; else storage_driver=vfs; fi')
         self.assertIn('APPAPI_GUEST_STORAGE={{.Driver}}', script)
+
+    def test_unauthenticated_guest_engine_port_is_not_published_on_the_host(self):
+        # dockerd of the guest listens on 2375 without TLS and without credentials; only the fixture network reaches it,
+        # and the observer adds the Basic authentication of the legacy daemon in front of it
+        runtime = regression.inside_root(ROOT / 'tests/appapi_runtime.py', ROOT.resolve()).read_text()
+        start = runtime.index("configuration['services']['vm'] = {")
+        definition = runtime[start:runtime.index('write_atomic(self.compose_file, configuration)', start)]
+        self.assertNotRegex(definition, r"""['"](ports|expose)['"]""")
+        self.assertNotIn('2375', definition)
+        for published in re.findall(r"'ports': \[\{[^}]*\}\]", runtime):
+            self.assertIn("'host_ip': '127.0.0.1'", published)
+            self.assertNotIn('2375', published)
+        dockerfile = regression.inside_root(ROOT / 'tests/appapi/Dockerfile.vm', ROOT.resolve()).read_text()
+        self.assertNotRegex(dockerfile, r'(?im)^\s*EXPOSE\b')
+        launch = regression.inside_root(ROOT / 'tests/appapi/vm-launch.py', ROOT.resolve()).read_text()
+        self.assertIn('hostfwd=tcp:0.0.0.0:2375-10.0.2.15:2375', launch)
+        observer = regression.inside_root(ROOT / 'tests/appapi/observer.py', ROOT.resolve()).read_text()
+        self.assertLess(observer.index('hmac.compare_digest'), observer.index('legacy-engine:2375'))
 
     def test_fixture_network_has_a_configured_subnet_so_that_the_legacy_callback_can_select_its_address(self):
         # docker network connect --ip fails on a network without a configured subnet (pipeline of 1.1.47, amd64:
