@@ -133,6 +133,9 @@ class AppAPIBinding(unittest.TestCase):
             driver = directory / 'kernel/fs/ext4/ext4.ko'
             driver.parent.mkdir(parents=True)
             driver.write_bytes(b'synthetic module')
+            overlay = directory / 'kernel/fs/overlayfs/overlay.ko.gz'
+            overlay.parent.mkdir(parents=True)
+            overlay.write_bytes(b'synthetic module')
             with patch.object(module.subprocess, 'run') as process:
                 module.build(kernel, guest, destination)
                 process.assert_called_once_with(['mkinitfs', '-b', str(guest), '-F', 'base virtio ext4',
@@ -145,6 +148,10 @@ class AppAPIBinding(unittest.TestCase):
                 different.rename(directory)
                 driver.unlink()
                 with self.assertRaisesRegex(ValueError, 'no Ext4 driver'):
+                    module.build(kernel, guest, destination)
+                driver.write_bytes(b'synthetic module')
+                overlay.unlink()
+                with self.assertRaisesRegex(ValueError, 'no overlayfs driver'):
                     module.build(kernel, guest, destination)
                 data[0x202:0x206] = b'bad!'
                 kernel.write_bytes(data)
@@ -615,6 +622,18 @@ class AppAPIBinding(unittest.TestCase):
                          'unix:/tmp/appapi-vm.qmp,server=on,wait=off')
         self.assertEqual(arguments[arguments.index('-netdev') + 1], 'user,id=net0')
         self.assertEqual(arguments[arguments.index('-machine') + 1], 'q35,accel=tcg')
+
+    def test_guest_engine_shares_layers_so_that_haproxy_creates_the_container_within_its_60_seconds(self):
+        script = regression.inside_root(ROOT / 'tests/appapi/guest-init', ROOT.resolve()).read_text()
+        start = script.index('dockerd --host')
+        before = script[:start]
+        line = script[start:script.index('\n', start)]
+        # vfs copies the whole PyTorch image into the writable layer of each container (63 s, HaRP answered 504)
+        self.assertNotIn('--storage-driver=vfs', line)
+        self.assertIn('--storage-driver="$storage_driver"', line)
+        self.assertIn('modprobe overlay', before)
+        self.assertRegex(before, r'grep -qw overlay /proc/filesystems; then storage_driver=overlay2; else storage_driver=vfs; fi')
+        self.assertIn('APPAPI_GUEST_STORAGE={{.Driver}}', script)
 
     def registration(self, docker_url):
         module = selected_runtime()

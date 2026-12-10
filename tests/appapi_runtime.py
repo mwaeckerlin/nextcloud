@@ -872,7 +872,10 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
             started = request('/index.php/apps/app_api/daemons/' + daemon + '/test_deploy', 'POST')
             if not isinstance(started.get('status'), dict):
                 raise AssertionError('Test Deploy did not register a real ExApp status')
-            deadline = time.monotonic() + 600
+            # the pull of the image took 8 minutes on amd64 in the pipeline of 1.1.45 and 1.2 to 1.7 times as long on
+            # arm64 for the parts that run in the emulated guest; the start of the ExApp in the guest is allowed twice
+            # the longest of them
+            deadline = time.monotonic() + 1200
             last = {}
             previous_progress = None
             while True:

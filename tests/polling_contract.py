@@ -152,7 +152,7 @@ class Clock:
 
     def monotonic(self):
         self.calls += 1
-        return 1000 if self.calls > 1 and self.expired else 0
+        return 2000 if self.calls > 1 and self.expired else 0
 
     def sleep(self, seconds):
         self.sleeps.append(seconds)
@@ -368,7 +368,7 @@ class PollingOrder(unittest.TestCase):
         body = candidates[0]
         if not tail:
             end = next(index for index, node in enumerate(body) if isinstance(node, ast.While))
-            body = body[:end + 1] + [ast.Return(value=ast.Name(id='last', ctx=ast.Load()) if seconds == 600 else ast.Constant(value=None))]
+            body = body[:end + 1] + [ast.Return(value=ast.Name(id='last', ctx=ast.Load()) if seconds in (600, 1200) else ast.Constant(value=None))]
         wrapper = ast.FunctionDef(name='actual_appapi_poll', args=ast.arguments(
             posonlyargs=[], args=[ast.arg(arg=name) for name in parameters], vararg=None,
             kwarg=None, kwonlyargs=[], kw_defaults=[], defaults=[]), body=body,
@@ -484,7 +484,7 @@ class PollingOrder(unittest.TestCase):
             module.time = clock
             namespace = dict(module.__dict__, base='http://private-nextcloud.test', authorization='Basic synthetic',
                              php=identity, values={'ADMIN_PASS': 'synthetic-password'}, address='192.0.2.20')
-            poll, execute = self.appapi_loop(module, tree, path, 'TestDeploy', 'execute', 60 if dns else 600,
+            poll, execute = self.appapi_loop(module, tree, path, 'TestDeploy', 'execute', 60 if dns else 1200,
                                             namespace, ('self',) if dns else ('self', 'daemon'))
             journey = object.__new__(module.TestDeploy)
             journey.fixture = fixture

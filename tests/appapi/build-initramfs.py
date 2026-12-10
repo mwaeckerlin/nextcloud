@@ -21,6 +21,9 @@ def build(kernel, guest, destination):
                          + version + ' versus ' + ', '.join(versions))
     if not any((modules / version / 'kernel/fs/ext4').glob('ext4.ko*')):
         raise ValueError('The matching private guest modules contain no Ext4 driver')
+    # without overlayfs the guest engine falls back to the driver vfs, whose container creation exceeds the 60 seconds of HaRP
+    if not any((modules / version / 'kernel/fs').rglob('overlay.ko*')):
+        raise ValueError('The matching private guest modules contain no overlayfs driver')
     subprocess.run(['mkinitfs', '-b', str(guest), '-F', 'base virtio ext4',
                     '-o', str(destination), version], check=True)
     print('Private guest initramfs built for matching kernel ' + version, flush=True)

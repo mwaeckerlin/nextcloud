@@ -39,7 +39,13 @@ if ! command -v dockerd > /dev/null; then
     find / -xdev -name 'dockerd*' 2>/dev/null
     poweroff -f
 fi
-dockerd --host=unix:///run/docker.sock --storage-driver=vfs --iptables=false --ip6tables=false --bridge=none --ip-masq=false --userland-proxy=false > /run/dockerd.log 2>&1 &
+# The driver vfs stores every layer in full and copies the whole image into the writable layer of each container: HaRP
+# waits 60 seconds for the creation of a container (haproxy_agent.py, fixed), and copying the PyTorch image in the
+# emulated guest takes longer (the pipeline of 1.1.46 on arm64: 504 after 63 seconds although the pull had ended).
+# overlay2 shares the layers; vfs stays the fallback of a kernel without overlayfs.
+modprobe overlay > /dev/null 2>&1 || true
+if grep -qw overlay /proc/filesystems; then storage_driver=overlay2; else storage_driver=vfs; fi
+dockerd --host=unix:///run/docker.sock --storage-driver="$storage_driver" --iptables=false --ip6tables=false --bridge=none --ip-masq=false --userland-proxy=false > /run/dockerd.log 2>&1 &
 tail -n +1 -f /run/dockerd.log &
 deadline=180
 until docker info > /dev/null 2>&1; do
@@ -52,6 +58,7 @@ until docker info > /dev/null 2>&1; do
 done
 printf 'APPAPI_GUEST_KERNEL=%s\n' "$(uname -r)"
 docker version --format 'APPAPI_GUEST_DOCKER={{.Server.Version}}'
+docker info --format 'APPAPI_GUEST_STORAGE={{.Driver}}'
 # The image of the deployment test of AppAPI holds PyTorch. In the emulated guest its pull takes more minutes than
 # HaRP waits for the creation of the container (the pipeline of 1.1.45: 504 after 8 minutes, the pull still running), so the
 # pull starts with the guest, while the cases before the deployment test run, and the test waits for its end.
