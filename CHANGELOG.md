@@ -1,5 +1,9 @@
 # Changelog
 
+- 2026-12-10 **1.1.50**
+    - The pipeline of 1.1.49 passed `appapi.runtime.actual-test-deploy` on arm64, the case that failed in 1.1.46 at the 60 seconds of HaRP, and the network step of `appapi.runtime.legacy-test-deploy`. The case then failed in `tests/appapi/vm-launch.py`: QEMU lists the forward of the selected ExApp port as `TCP[HOST_FORWARD] 37 * 23000 10.0.2.15 23000`, and the check expected the source address `0.0.0.0`. The check accepts `*` as well, and `tests/appapi_binding_contract.py` uses the QEMU output format of the pipeline.
+    - A failed callback configuration of the private guest in `appapi.runtime.actual-test-deploy` now reports the guest-state receipt, the ends of the logs of the private VM and of the observer, and `MemAvailable` of the host; a failed media journey reports `MemAvailable` of the host.
+
 - 2026-12-10 **1.1.49**
     - The pipeline of 1.1.48 passed both deployment cases of the native test deploy and failed `appapi.runtime.legacy-test-deploy` with `docker network connect --ip` answering `Address already in use` for the first free address of the subnet. The selected callback address of the legacy deployment now comes from the top of the subnet (`10.201.<n>.254` downwards) while Docker assigns from the bottom, and `tests/appapi_binding_contract.py` expects it.
 

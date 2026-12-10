@@ -22,6 +22,17 @@ VARIABLES = {'HOST_VALUE', 'PROTOCOL_VALUE', 'ADMIN_USER', 'ADMIN_PASS', 'WEBROO
 CONTROLLERS = {}
 
 
+def memory_available():
+    """MemAvailable of the host from /proc/meminfo, to measure a loaded machine at a failure."""
+    try:
+        for line in Path('/proc/meminfo').read_text().splitlines():
+            if line.startswith('MemAvailable:'):
+                return line.split(':', 1)[1].strip()
+        return 'not listed in /proc/meminfo'
+    except OSError as error:
+        return 'unreadable: ' + repr(error)
+
+
 def checked(path):
     path = Path(path).resolve()
     root = ROOT.resolve()
@@ -486,7 +497,8 @@ class MediaFixture:
             self.artifacts()
             if not result['passed']:
                 raise AssertionError('The actual media journey failed: ' + self.redact(result.get('error', 'no diagnostic'))
-                                     + self.janus_diagnostic())
+                                     + self.janus_diagnostic()
+                                     + '\nMemAvailable of the host at the failure: ' + memory_available())
             measured = result.get('measurement', {})
             talk = selected in ('talk', 'talk-relay')
             relay = selected == 'talk-relay'

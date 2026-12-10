@@ -42,8 +42,9 @@ def forward_port(port):
             def present(table):
                 for line in table.splitlines():
                     fields = line.split()
-                    if len(fields) >= 6 and fields[0] == 'TCP[HOST_FORWARD]' and fields[2:6] == [
-                            '0.0.0.0', str(port), '10.0.2.15', str(port)]:
+                    # QEMU prints the wildcard source address of a forward as `*`
+                    if len(fields) >= 6 and fields[0] == 'TCP[HOST_FORWARD]' and fields[2] in ('*', '0.0.0.0') and fields[3:6] == [
+                            str(port), '10.0.2.15', str(port)]:
                         return True
                 return False
 

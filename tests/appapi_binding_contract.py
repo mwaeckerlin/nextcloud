@@ -573,7 +573,7 @@ class AppAPIBinding(unittest.TestCase):
                 json.dumps({'id': 'human-monitor-command', 'return': 'Hub -1 (net0):\n'}),
                 json.dumps({'id': 'human-monitor-command', 'return': ''}),
                 json.dumps({'id': 'human-monitor-command',
-                            'return': 'TCP[HOST_FORWARD] 7 0.0.0.0 23017 10.0.2.15 23017 0 0\n'})]
+                            'return': '  TCP[HOST_FORWARD]  37               * 23017       10.0.2.15 23017     0     0\n'})]
 
         class Stream(io.BytesIO):
             def write(self, value):
@@ -644,6 +644,18 @@ class AppAPIBinding(unittest.TestCase):
         self.assertIn("'subnet': '10.201.'", definition)
         self.assertIn('self.owner', definition)
         self.assertIn("'--ip', callback", script)
+
+    def test_failed_callback_configuration_and_media_journey_keep_their_evidence(self):
+        runtime = regression.inside_root(ROOT / 'tests/appapi_runtime.py', ROOT.resolve()).read_text()
+        media = regression.inside_root(ROOT / 'tests/media_runtime.py', ROOT.resolve()).read_text()
+        raised = runtime[runtime.index("'The private Docker guest did not configure the actual Nextcloud callback address"):]
+        self.assertIn('guest_evidence(self.fixture, receipt, address)', raised[:300])
+        evidence = runtime[runtime.index('def guest_evidence'):runtime.index('def disk_lines')]
+        for expected in ('Guest-state receipt', 'memory_available()', "('vm', 'observer')", 'container_logs',
+                         'Files in /run/harp/metadata of the observer'):
+            self.assertIn(expected, evidence)
+        self.assertIn("startswith('MemAvailable:')", media)
+        self.assertIn("'\\nMemAvailable of the host at the failure: ' + memory_available()", media)
 
     def registration(self, docker_url):
         module = selected_runtime()

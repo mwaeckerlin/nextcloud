@@ -1,6 +1,6 @@
 {
   "name": "@mwaeckerlin/nextcloud",
-  "version": "1.1.49",
+  "version": "1.1.50",
   "scripts": {
     "sync:examples": "python3 scripts/sync-example-images.py",
     "version": "npm run sync:examples -- --stage",

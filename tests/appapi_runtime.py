@@ -58,6 +58,24 @@ def container_logs(identity, lines):
     return (result.stdout + result.stderr).replace(SHARED_KEY, '[SYNTHETIC-KEY]')
 
 
+def guest_evidence(fixture, receipt, address):
+    """What the failed callback configuration of the private guest leaves: the guest-state receipt, the end of the log
+    of the private VM and of the observer, and the free memory of the host."""
+    try:
+        from media_runtime import memory_available
+        lines = ['Guest-state receipt: ' + json.dumps(receipt) + ', expected dns_address ' + address,
+                 'MemAvailable of the host at the failure: ' + memory_available()]
+        for name in ('vm', 'observer'):
+            lines.append('End of the log of the ' + name + ':\n' + container_logs(fixture.container(name)[0], 80))
+        # the files the observer serves to the guest, with their sizes: the guest asks `/guest/nextcloud-host`
+        lines.append('Files in /run/harp/metadata of the observer: ' + run(
+            ['docker', 'exec', fixture.container('observer')[0], 'python3', '-c',
+             'import os;d="/run/harp/metadata";print(sorted((n,os.stat(os.path.join(d,n)).st_size) for n in os.listdir(d)))']))
+        return '\n'.join(lines)
+    except Exception as error:
+        return 'The evidence of the private guest could not be read: ' + repr(error)
+
+
 def disk_lines(log):
     """The readings of the disk of the engine in the log of the private guest, the first and the last four, and the
     lines the guest wrote when it could not prepare that disk."""
@@ -836,7 +854,8 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
                     if receipt.get('dns_ready') is True and receipt.get('dns_address') == address:
                         break
                 if time.monotonic() >= deadline:
-                    raise AssertionError('The private Docker guest did not configure the actual Nextcloud callback address')
+                    raise AssertionError('The private Docker guest did not configure the actual Nextcloud callback address\n'
+                                         + guest_evidence(self.fixture, receipt, address))
                 time.sleep(1)
             print('Actual AppAPI callback DNS: ' + json.dumps({'address': address, 'dns_address': receipt['dns_address'],
                 'legacy': legacy, 'vm': vm, 'observer': observer, 'network': network_id}), flush=True)
