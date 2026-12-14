@@ -14,6 +14,8 @@ TEST_ROOT = Path(__file__).resolve().parent.parent
 ROOT = TEST_ROOT
 SOURCE = 'php-fpm/office-bootstrap.php'
 HELP = TEST_ROOT / 'tests/fixtures/oidc/provider-help.txt'
+# isSecure() of lib/Controller/LoginController.php in user_oidc 8.13.0, lines 130 to 135
+CONTROLLER = TEST_ROOT / 'tests/fixtures/oidc/login-controller-is-secure.txt'
 SECRET = 'synthetic-client-secret-not-a-credential'
 DISCOVERY = 'https://id.example.test/application/o/nextcloud/.well-known/openid-configuration'
 COMPLETE = {'OIDC_DISCOVERY_URI': DISCOVERY, 'OIDC_PROVIDER_ID': 'My IdP', 'OIDC_CLIENT_ID': 'cloud'}
@@ -31,17 +33,25 @@ if ($boundary === false) { throw new RuntimeException('The start script has no f
 $functions = substr($source, 0, $boundary);
 $functions = str_replace("['php', '/app/occ']", '[PHP_BINARY, __DIR__ . "/occ.php"]', $functions, $occ);
 $functions = str_replace('fwrite(STDERR, "nextcloud-office-bootstrap: {$message}\n");', '$GLOBALS["logLines"][] = $message;', $functions, $log);
-if ($occ !== 1 || $log !== 1) { throw new RuntimeException('The start script has no unique occ or log endpoint'); }
+$functions = str_replace("['/app/custom_apps', '/app/apps']", "[__DIR__ . '/apps']", $functions, $apps);
+if ($occ !== 1 || $log !== 1 || $apps !== 1) { throw new RuntimeException('The start script has no unique occ, log or app endpoint'); }
 file_put_contents(__DIR__ . '/functions.php', $functions);
 require __DIR__ . '/functions.php';
 $names = ['OIDC_DISCOVERY_URI', 'OIDC_PROVIDER_ID', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET_FILE',
-          'OIDC_UNIQUE_UID', 'OIDC_GROUPS', 'OIDC_ONLY'];
+          'OIDC_UNIQUE_UID', 'OIDC_GROUPS', 'OIDC_ONLY', 'OIDC_ALLOW_INSECURE_HTTP'];
+$controller = __DIR__ . '/apps/user_oidc/lib/Controller/LoginController.php';
 $results = [];
 foreach ($request['scenarios'] as $scenario) {
     foreach ($names as $name) { putenv($name); }
     foreach ($scenario['env'] as $name => $value) { putenv($name . '=' . $value); }
     @unlink(__DIR__ . '/secret');
     if ($scenario['secret'] !== null) { file_put_contents(__DIR__ . '/secret', $scenario['secret']); }
+    // the installed user_oidc: its isSecure() of the current release, one of a release before the key, or none
+    @unlink($controller);
+    if ($scenario['app'] !== null) {
+        @mkdir(dirname($controller), 0777, true);
+        file_put_contents($controller, file_get_contents(__DIR__ . '/controller-' . $scenario['app'] . '.txt'));
+    }
     @unlink(__DIR__ . '/calls.jsonl');
     file_put_contents(__DIR__ . '/occ-config.json', json_encode($scenario['occ']));
     $GLOBALS['logLines'] = [];
@@ -76,15 +86,16 @@ exit(0);
 
 
 class OidcContract(ProcessFixture):
-    def __init__(self, options, source, help_text):
+    def __init__(self, options, source, help_text, controller_text):
         super().__init__(options)
         self.source = source
         self.help_text = help_text
+        self.controller_text = controller_text
         self.variant = 'oidc-contract:' + self.image
 
     def scenarios(self):
-        def scenario(name, env, secret=SECRET, help='current', provider_exit=0, enable_exit=0, installed=True):
-            return {'name': name, 'env': env, 'secret': secret,
+        def scenario(name, env, secret=SECRET, help='current', provider_exit=0, enable_exit=0, installed=True, app='current'):
+            return {'name': name, 'env': env, 'secret': secret, 'app': app,
                     'occ': {'help': help, 'provider_exit': provider_exit, 'enable_exit': enable_exit, 'installed': installed}}
         file_env = {**COMPLETE, 'OIDC_CLIENT_SECRET_FILE': '/tmp/oidc-process/secret'}
         return [
@@ -107,6 +118,12 @@ class OidcContract(ProcessFixture):
             scenario('hostile-client-id', {**file_env, 'OIDC_CLIENT_ID': '--delete'}),
             scenario('not-installed', file_env, installed=False),
             scenario('http-discovery', {**file_env, 'OIDC_DISCOVERY_URI': 'http://id.example.test/.well-known/openid-configuration'}),
+            scenario('insecure-http-on', {**file_env, 'OIDC_ALLOW_INSECURE_HTTP': 'on'}),
+            scenario('insecure-http-off', {**file_env, 'OIDC_ALLOW_INSECURE_HTTP': 'false'}),
+            scenario('insecure-http-old-release', {**file_env, 'OIDC_ALLOW_INSECURE_HTTP': '1'}, app='old'),
+            scenario('insecure-http-no-app', {**file_env, 'OIDC_ALLOW_INSECURE_HTTP': '1'}, app=None),
+            scenario('insecure-http-bad-switch', {**file_env, 'OIDC_ALLOW_INSECURE_HTTP': 'sometimes'}),
+            scenario('insecure-http-provider-fails', {**file_env, 'OIDC_ALLOW_INSECURE_HTTP': '1'}, provider_exit=1),
         ]
 
     def run(self):
@@ -131,6 +148,9 @@ class OidcContract(ProcessFixture):
                                                  if '--group-provisioning' not in line and '--clientsecret-file' not in line).encode(),
                          'help-nogroups.txt': ''.join(line for line in self.help_text.splitlines(keepends=True)
                                                       if '--group-provisioning' not in line).encode(),
+                         'controller-current.txt': self.controller_text.encode(),
+                         'controller-old.txt': ''.join(line for line in self.controller_text.splitlines(keepends=True)
+                                                       if 'allow_insecure_http' not in line).encode(),
                          'request.json': json.dumps({'source_sha256': hashlib.sha256(self.source).hexdigest(),
                                                     'scenarios': self.scenarios()}).encode()}
                 for name, content in files.items():
@@ -147,7 +167,7 @@ class OidcContract(ProcessFixture):
             if observed.returncode or state.get('ExitCode') != 0 or len(lines) != 1:
                 raise AssertionError('The OpenID Connect probe failed before completion: ' + output)
             rows = {row['name']: row for row in json.loads(lines[0])}
-            return 19, self.judge(rows)
+            return 25, self.judge(rows)
         finally:
             if identity and record.is_file():
                 clean_image_record(record, owner)
@@ -218,6 +238,30 @@ class OidcContract(ProcessFixture):
         plain = rows['http-discovery']
         expect(provider(plain) is not None and any(line.startswith('warning:') and 'http address' in line for line in plain['log']),
                'a plain http discovery address is registered with a warning: ' + json.dumps(plain))
+        def insecure(row):
+            return [call for call in row['calls'] if call[0] == 'config:app:set' and 'allow_insecure_http' in call]
+
+        for name, row in rows.items():
+            if not name.startswith('insecure-http-'):
+                expect(not insecure(row), name + ': an unset OIDC_ALLOW_INSECURE_HTTP changed allow_insecure_http: ' + json.dumps(insecure(row)))
+        for name, value in (('insecure-http-on', '1'), ('insecure-http-off', '0')):
+            row = rows[name]
+            # typed and lazy as user_oidc reads it: getValueBool(..., lazy: true)
+            expect(insecure(row) == [['config:app:set', 'user_oidc', 'allow_insecure_http', '--value=' + value, '--type=boolean',
+                                      '--lazy', '--no-interaction', '--no-warnings', '--no-ansi']],
+                   name + ' must set allow_insecure_http ' + value + ' as a lazy boolean: ' + json.dumps(row['calls']))
+            expect((value == '1') == any(line.startswith('warning:') and 'plain http' in line for line in row['log']),
+                   name + ': only the switch that is on logs the warning: ' + json.dumps(row['log']))
+        for name in ('insecure-http-old-release', 'insecure-http-no-app'):
+            row = rows[name]
+            expect(provider(row) is not None and not insecure(row)
+                   and any('has no allow_insecure_http, OIDC_ALLOW_INSECURE_HTTP is ignored' in line for line in row['log']),
+                   name + ': a user_oidc that does not read the key gets no setting and a log line: ' + json.dumps(row))
+        bad = rows['insecure-http-bad-switch']
+        expect(bad['calls'] == [] and any("OIDC_ALLOW_INSECURE_HTTP is 'sometimes', expected 1 or 0" in line for line in bad['log']),
+               'an invalid OIDC_ALLOW_INSECURE_HTTP must change nothing and name its cause: ' + json.dumps(bad))
+        expect(not insecure(rows['insecure-http-provider-fails']),
+               'a failing provider command must stop before allow_insecure_http is set: ' + json.dumps(rows['insecure-http-provider-fails']))
         expect(all(row['uid'] != 0 for row in rows.values()), 'the probe ran as root')
         return problems
 
@@ -226,10 +270,12 @@ def build_cases(options):
     path = regression.inside_root(ROOT / SOURCE, ROOT.resolve())
     source = path.read_bytes()
     help_text = regression.inside_root(ROOT / HELP.relative_to(TEST_ROOT), ROOT.resolve()).read_text()
-    fixture = OidcContract(options, source, help_text)
+    controller_text = regression.inside_root(ROOT / CONTROLLER.relative_to(TEST_ROOT), ROOT.resolve()).read_text()
+    fixture = OidcContract(options, source, help_text, controller_text)
     definition = json.dumps({'source_sha256': hashlib.sha256(source).hexdigest(),
         'test': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-        'help': hashlib.sha256(help_text.encode()).hexdigest(), 'image': fixture.image,
+        'help': hashlib.sha256(help_text.encode()).hexdigest(),
+        'controller': hashlib.sha256(controller_text.encode()).hexdigest(), 'image': fixture.image,
         'helpers': {name: hashlib.sha256((TEST_ROOT / 'tests' / name).read_bytes()).hexdigest()
                     for name in ('appapi_process_contract.py', 'image_docker.py', 'cleanup_runtime.py', 'owned_compose.py')}})
     return [Case('oidc.contract.start-step', fixture.run, definition=definition)]

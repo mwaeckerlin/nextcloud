@@ -110,6 +110,9 @@ def oidc_login(page, settings):
     link.first.click()
     authenticate(page, settings)
     in_files(page)
+    # the address the journey started with, with its scheme: a login over plain http stays on http
+    if not page.url.startswith(settings['nextcloud'] + '/'):
+        raise JourneyFailure('the login ended at another address than ' + settings['nextcloud'] + ': ' + page.url)
     session = identity(page)
     if session is None:
         raise JourneyFailure('the session of the OpenID Connect login is not accepted by the OCS API')
@@ -160,15 +163,31 @@ def refused_login(page, settings):
     return {'url': page.url, 'text': text[:600]}
 
 
+def insecure_refused(page, settings):
+    """A login over plain http that user_oidc refuses before it forwards to the identity provider."""
+    open_login(page, settings)
+    link = provider_link(page, settings)
+    link.first.wait_for(state='visible', timeout=TIMEOUT)
+    link.first.click()
+    page.get_by_text('You must access Nextcloud with HTTPS to use OpenID Connect').first.wait_for(state='visible', timeout=TIMEOUT)
+    if not page.url.startswith(settings['nextcloud'] + '/'):
+        raise JourneyFailure('the refused login left ' + settings['nextcloud'] + ': ' + page.url)
+    if identity(page) is not None:
+        raise JourneyFailure('a login over plain http without the setting created a session')
+    return {'url': page.url, 'text': re.sub(r'\s+', ' ', page.inner_text('body')).strip()[:600]}
+
+
 JOURNEYS = {'login-page': login_page, 'oidc-login': oidc_login, 'local-login': local_login,
-            'only-login': only_login, 'refused-login': refused_login}
+            'only-login': only_login, 'refused-login': refused_login, 'insecure-refused': insecure_refused}
 
 
 def main():
     settings = json.load(sys.stdin)
     journey = JOURNEYS[settings['case']]
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(args=['--ignore-certificate-errors-spki-list=' + settings['spki']])
+        # Chromium would otherwise try https first for an http address, and the TLS front answers there
+        browser = playwright.chromium.launch(args=['--ignore-certificate-errors-spki-list=' + settings['spki'],
+                                                   '--disable-features=HttpsUpgrades'])
         try:
             context = browser.new_context(viewport={'width': 1400, 'height': 900})
             context.set_default_timeout(TIMEOUT)

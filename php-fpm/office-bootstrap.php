@@ -640,6 +640,7 @@ function applyOidcConfig(): void
     $uniqueUid = readSwitch('OIDC_UNIQUE_UID', $errors);
     $groups = readSwitch('OIDC_GROUPS', $errors);
     $only = readSwitch('OIDC_ONLY', $errors);
+    $insecureHttp = readSwitch('OIDC_ALLOW_INSECURE_HTTP', $errors);
     if ($errors !== []) {
         logMessage('OpenID Connect is not configured: ' . implode('; ', $errors));
         return;
@@ -686,6 +687,33 @@ function applyOidcConfig(): void
         [$code, , $stderr] = setAppString('user_oidc', 'allow_multiple_user_backends', $only === '1' ? '0' : '1');
         logMessage('allow_multiple_user_backends ' . ($only === '1' ? '0' : '1') . " set returned {$code}" . ($stderr ? " error: {$stderr}" : ''));
     }
+    if ($insecureHttp !== null) {
+        applyOidcInsecureHttp($insecureHttp);
+    }
+}
+
+// user_oidc refuses a login over plain http unless its lazy boolean app config
+// allow_insecure_http is on (LoginController::isSecure); releases before that
+// key do not read it, so the start sets nothing there and says so
+function applyOidcInsecureHttp(string $value): void
+{
+    $controller = null;
+    foreach (['/app/custom_apps', '/app/apps'] as $root) {
+        if (is_file($root . '/user_oidc/lib/Controller/LoginController.php')) {
+            $controller = $root . '/user_oidc/lib/Controller/LoginController.php';
+            break;
+        }
+    }
+    if ($controller === null || !str_contains((string) file_get_contents($controller), "'allow_insecure_http'")) {
+        logMessage('the installed user_oidc has no allow_insecure_http, OIDC_ALLOW_INSECURE_HTTP is ignored');
+        return;
+    }
+    if ($value === '1') {
+        logMessage('warning: OIDC_ALLOW_INSECURE_HTTP is on, so user_oidc accepts a login over plain http, where the session cookie and the authorization code travel unencrypted');
+    }
+    [$code, , $stderr] = runOcc(['config:app:set', 'user_oidc', 'allow_insecure_http', '--value=' . $value,
+        '--type=boolean', '--lazy', '--no-interaction', '--no-warnings', '--no-ansi']);
+    logMessage("allow_insecure_http {$value} set returned {$code}" . ($stderr ? " error: {$stderr}" : ''));
 }
 
 // Nextcloud's log file on to the container log, kept below LOG_MAX_SIZE; it

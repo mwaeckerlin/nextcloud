@@ -204,13 +204,18 @@ class WorkflowPreparation(unittest.TestCase):
         script = ''.join(line[8:] if line.startswith('        ') else line
                          for line in selected[1].splitlines(keepends=True)) if selected else 'npm test'
         journal = '.test-results/ci.json'
-        expected = [['npm', 'run', 'build'], ['docker', 'pull', 'curlimages/curl:latest'],
-                    ['docker', 'pull', 'python:latest'],
+        # every external image the runner inspects, pulled before the run in the order of the workflow
+        pulls = ['curlimages/curl:latest', 'python:latest', 'mariadb:latest', 'mysql:8.4', 'collabora/code', 'nats',
+                 'axllent/mailpit', 'mwaeckerlin/redis', 'mwaeckerlin/smtp-relay']
+        self.assertEqual(sorted(pulls), sorted(regression.RUNTIME_COUNTERPARTS))
+        expected = [['npm', 'run', 'build'], *(['docker', 'pull', image] for image in pulls),
                     ['npm', 'run', 'test:runtime:prepare', '--', '--journal', journal],
                     ['npm', 'test', '--', '--journal', journal],
                     ['npm', 'run', 'test:runtime:cleanup', '--', '--journal', journal]]
-        operation_order = (0, 4, 5, 1, 2, 3)
-        for failed in ((), (0,), (1,), (2,), (3,), (2, 3), (4,), (5,), (4, 3), (5, 3)):
+        # position in `expected`; the cleanup runs after every failure and its own failure counts only alone
+        cleanup, prepare, full = len(expected) - 1, len(expected) - 3, len(expected) - 2
+        for failed in ((), (0,), (1,), (len(pulls),), (prepare,), (full,), (cleanup,), (full, cleanup), (1, cleanup),
+                       (len(pulls), cleanup)):
             with self.subTest(failed=failed), tempfile.TemporaryDirectory(prefix='nextcloud-ci-preparation-') as directory:
                 fixture = Path(directory)
                 executable = '#!' + sys.executable + '\n' + (
@@ -231,12 +236,11 @@ class WorkflowPreparation(unittest.TestCase):
                 result = subprocess.run(['bash', '-c', script], cwd=fixture,
                                         env={'PATH': str(fixture) + os.pathsep + os.defpath,
                                              'CI_INVOCATIONS': str(calls), 'CI_FAILED_STEPS': json.dumps(failed),
-                                             'CI_OPERATIONS': json.dumps([expected[operation_order.index(index)]
-                                                                          for index in range(len(expected))])},
+                                             'CI_OPERATIONS': json.dumps(expected)},
                                         capture_output=True, text=True, timeout=10)
                 actual = json.loads(calls.read_text()) if calls.is_file() else []
-                first_failure = next((step for step in operation_order if step in failed), None)
-                steps = expected if first_failure in (None, 3) else expected[:operation_order.index(first_failure) + 1] + [expected[-1]]
+                first_failure = min((step for step in failed if step != cleanup), default=cleanup if cleanup in failed else None)
+                steps = expected if first_failure in (None, cleanup) else expected[:first_failure + 1] + [expected[cleanup]]
                 self.assertEqual(actual, steps,
                                  result.stdout + result.stderr)
                 self.assertEqual(result.returncode, 0 if first_failure is None else 40 + first_failure,

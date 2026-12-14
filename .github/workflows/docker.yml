@@ -67,8 +67,17 @@ jobs:
         }
         trap cleanup EXIT
         npm run build
+        # every external image that `runtime_identity` of tests/regression.py inspects is pulled before the run: one
+        # pulled during the run counts as a changed runtime, and the runner rejects the whole run
         docker pull curlimages/curl:latest
         docker pull python:latest
+        docker pull mariadb:latest
+        docker pull mysql:8.4
+        docker pull collabora/code
+        docker pull nats
+        docker pull axllent/mailpit
+        docker pull mwaeckerlin/redis
+        docker pull mwaeckerlin/smtp-relay
         npm run test:runtime:prepare -- --journal .test-results/ci.json
         npm test -- --journal .test-results/ci.json
       branch-tags: '[{"branch": "new-(3[0-9])", "suffix": "-nc\\1", "aliases": ["-\\1"], "version": "v"}, {"branch": "new", "suffix": "", "version": "v"}, {"branch": "(1[3-9]|2[0-9]|3[0-9])", "suffix": "-\\1", "version": "v"}, {"branch": "master", "suffix": "", "version": "v"}]'

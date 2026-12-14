@@ -349,6 +349,12 @@ def source_identity(base=ROOT, excluded=()):
     return result
 
 
+# the external images the runtime suites use; the workflow pulls each before the run, because one pulled during the
+# run differs from its identity at the start
+RUNTIME_COUNTERPARTS = ('mwaeckerlin/redis', 'mwaeckerlin/smtp-relay', 'mariadb:latest', 'collabora/code', 'nats',
+                        'axllent/mailpit', 'python:latest', 'mysql:8.4', 'curlimages/curl:latest')
+
+
 def runtime_identity(names, options):
     result = {'python': {'path': sys.executable, 'version': sys.version,
                          'sha256': digest(Path(sys.executable).resolve())},
@@ -362,9 +368,7 @@ def runtime_identity(names, options):
                                    'mwaeckerlin/nextcloud:janus', 'mwaeckerlin/nextcloud:coturn',
                                    'mwaeckerlin/nextcloud:signaling', 'mwaeckerlin/nextcloud:appapi-harp',
                                    os.environ.get('NEXTCLOUD_TEST_BROWSER_IMAGE', 'mwaeckerlin/nextcloud:office-test'),
-                                   'mwaeckerlin/redis',
-                                   'mwaeckerlin/smtp-relay', 'mariadb:latest', 'collabora/code', 'nats',
-                                   'axllent/mailpit', 'python:latest', 'mysql:8.4', 'curlimages/curl:latest']
+                                   *RUNTIME_COUNTERPARTS]
         images.extend(options.images or [])
         images.extend(image.replace(':php-fpm', ':nginx') for image in options.images or [] if ':php-fpm' in image)
         prepared = inside_root(ROOT / '.test-results/runtime-images.json')

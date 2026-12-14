@@ -23,8 +23,10 @@ PROVIDER = 'Authentik Test'
 # the clients could not follow.
 NEXTCLOUD = 'nextcloud.test'
 AUTHENTIK = 'authentik.test'
-# a TCP forwarder from port 443, which the reverse proxy cannot bind without root, to its port 8443
+# a TCP forwarder from port 443, which the reverse proxy cannot bind without root, to its port 8443, and from
+# port 80 to the plain http port of nginx, the way a cluster ingress without TLS delivers Nextcloud
 PORT_FORWARD = '''import asyncio
+import functools
 async def pipe(source, target):
     try:
         while data := await source.read(65536):
@@ -34,17 +36,17 @@ async def pipe(source, target):
         pass
     finally:
         target.close()
-async def handle(source, target):
+async def handle(host, port, source, target):
     try:
-        upstream = await asyncio.open_connection('reverse-proxy', 8443)
+        upstream = await asyncio.open_connection(host, port)
     except OSError:
         target.close()
         return
     await asyncio.gather(pipe(source, upstream[1]), pipe(upstream[0], target), return_exceptions=True)
 async def main():
-    server = await asyncio.start_server(handle, '0.0.0.0', 443)
-    async with server:
-        await server.serve_forever()
+    servers = [await asyncio.start_server(functools.partial(handle, host, port), '0.0.0.0', listen)
+               for listen, host, port in ((443, 'reverse-proxy', 8443), (80, 'nextcloud-nginx', 8080))]
+    await asyncio.gather(*(server.serve_forever() for server in servers))
 asyncio.run(main())
 '''
 TLS_NAME = 'nextcloud.test'
@@ -313,7 +315,8 @@ class OidcFixture:
                          'AUTHENTIK_BOOTSTRAP_PASSWORD': credentials['bootstrap'],
                          'AUTHENTIK_ERROR_REPORTING__ENABLED': 'false', 'AUTHENTIK_DISABLE_UPDATE_CHECK': 'true',
                          'NEXTCLOUD_OIDC_SECRET': credentials['secret'],
-                         'NEXTCLOUD_REDIRECT_REGEX': 'https://' + NEXTCLOUD.replace('.', '\\.') + '/.*',
+                         # http for the case of a Nextcloud behind a plain http ingress
+                         'NEXTCLOUD_REDIRECT_REGEX': 'https?://' + NEXTCLOUD.replace('.', '\\.') + '/.*',
                          'OIDC_TEST_USER': TEST_USER, 'OIDC_TEST_PASSWORD': credentials['user']}}
         services['authentik'] = {**authentik, 'command': 'server'}
         worker = {name: value for name, value in authentik.items() if name != 'build'}
@@ -491,7 +494,8 @@ class OidcFixture:
 
     def provider_log(self):
         return '\n'.join(line for line in self.logs('nextcloud-php-fpm', 4000).splitlines()
-                         if 'user_oidc' in line or 'allow_multiple_user_backends' in line or 'OpenID Connect' in line)
+                         if 'user_oidc' in line or 'allow_multiple_user_backends' in line or 'OpenID Connect' in line
+                         or 'allow_insecure_http' in line or 'OIDC_ALLOW_INSECURE_HTTP' in line)
 
     def cleanup(self):
         self.lifecycle_owner()
@@ -622,6 +626,34 @@ class Journeys:
         check(result['session']['uid'] == 'admin', 'unexpected result ' + json.dumps(result))
         return 3, []
 
+    def plain_http_login(self):
+        """Nextcloud behind a plain http ingress: user_oidc refuses the login until OIDC_ALLOW_INSECURE_HTTP=1."""
+        fixture = self.fixture
+        plain = 'http://' + NEXTCLOUD
+
+        def details():
+            return json.loads(fixture.occ('config:app:get', 'user_oidc', 'allow_insecure_http', '--details', '--output=json'))
+
+        refused = {**BASE, 'env': {**BASE['env'], 'PROTOCOL': 'http', 'OIDC_ALLOW_INSECURE_HTTP': '0'}}
+        fixture.apply(refused)
+        off = details()
+        check(off.get('type') == 'boolean' and off.get('lazy') is True and str(off.get('value')).lower() in ('0', 'false', ''),
+              'OIDC_ALLOW_INSECURE_HTTP=0 did not store allow_insecure_http as a lazy boolean that is off: ' + json.dumps(off))
+        result = fixture.journey('insecure-refused', nextcloud=plain)
+        check('You must access Nextcloud with HTTPS to use OpenID Connect' in result['text'],
+              'the login over plain http without the setting names no cause: ' + result['text'])
+        fixture.apply({**refused, 'env': {**refused['env'], 'OIDC_ALLOW_INSECURE_HTTP': '1'}})
+        on = details()
+        check(on.get('type') == 'boolean' and on.get('lazy') is True and str(on.get('value')).lower() in ('1', 'true'),
+              'OIDC_ALLOW_INSECURE_HTTP=1 did not store allow_insecure_http as a lazy boolean that is on: ' + json.dumps(on))
+        log = fixture.provider_log()
+        check('allow_insecure_http 1 set returned 0' in log and 'warning: OIDC_ALLOW_INSECURE_HTTP is on' in log,
+              'the start logged no setting or no warning for OIDC_ALLOW_INSECURE_HTTP=1:\n' + log)
+        session = fixture.journey('oidc-login', nextcloud=plain)
+        check(session['uid'] and session['displayname'] == 'OIDC Test User',
+              'the login over plain http did not reach the files of the user of the identity provider: ' + json.dumps(session))
+        return 6, []
+
     def wrong_client_secret(self):
         fixture = self.fixture
         fixture.apply({**BASE, 'secret': 'wrong'})
@@ -664,6 +696,7 @@ def build_cases(options):
         ('oidc.second-login-reuses-user', journeys.second_login_reuses_user, (FIRST,)),
         ('oidc.local-login-beside-oidc', journeys.local_login_beside_oidc, (FIRST,)),
         ('oidc.only-login-with-direct', journeys.only_login_with_direct, (FIRST,)),
+        ('oidc.plain-http-login', journeys.plain_http_login, (FIRST,)),
         ('oidc.wrong-client-secret', journeys.wrong_client_secret, (FIRST,)),
         ('oidc.restart-applies-changed-settings', journeys.restart_applies_changed_settings, (FIRST,)),
     )
