@@ -350,9 +350,10 @@ def source_identity(base=ROOT, excluded=()):
 
 
 # the external images the runtime suites use; the workflow pulls each before the run, because one pulled during the
-# run differs from its identity at the start
+# run differs from its identity at the start; the AppAPI runtime test loads the last one into its private guest
 RUNTIME_COUNTERPARTS = ('mwaeckerlin/redis', 'mwaeckerlin/smtp-relay', 'mariadb:latest', 'collabora/code', 'nats',
-                        'axllent/mailpit', 'python:latest', 'mysql:8.4', 'curlimages/curl:latest')
+                        'axllent/mailpit', 'python:latest', 'mysql:8.4', 'curlimages/curl:latest',
+                        'ghcr.io/nextcloud/test-deploy:release')
 
 
 def runtime_identity(names, options):

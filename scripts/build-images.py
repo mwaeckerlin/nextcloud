@@ -172,7 +172,12 @@ def main(arguments=None):
     options.add_argument('--root', type=Path, default=ROOT)
     options.add_argument('--docker', default='docker')
     options.add_argument('--check', action='store_true')
+    # a test job of the pipeline pulls the images the job build pushed under their compose names; it records those
+    # images and builds none, so the tests run on exactly the images the deploy publishes
+    options.add_argument('--pulled', action='store_true')
     selected = options.parse_args(arguments)
+    if selected.check and selected.pulled:
+        raise ValueError('Use --check or --pulled, not both')
     root = selected.root.resolve()
     allowed = {'PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LC_ALL', 'TERM', 'NO_COLOR',
                'DOCKER_HOST', 'DOCKER_CONTEXT', 'DOCKER_CONFIG', 'DOCKER_API_VERSION',
@@ -194,6 +199,12 @@ def main(arguments=None):
         if saved.get('images') != images:
             raise ValueError('Build required: the locally selected image identities differ from the recorded build')
         print('Build verified: ' + str(len(images)) + ' images match their recorded build inputs')
+        return 0
+    if selected.pulled:
+        images = image_identities(configuration, selected.docker, root, environment)
+        publish(path, {'schema': 1, 'sources': sources, 'images': images, 'command': 'pulled', 'project': str(root)},
+                root)
+        print('Pulled images recorded: ' + str(len(images)) + ' images in .test-results/build.json')
         return 0
     image = php_image(root)
     if image:

@@ -59,17 +59,9 @@ done
 printf 'APPAPI_GUEST_KERNEL=%s\n' "$(uname -r)"
 docker version --format 'APPAPI_GUEST_DOCKER={{.Server.Version}}'
 docker info --format 'APPAPI_GUEST_STORAGE={{.Driver}}'
-# The image of the deployment test of AppAPI holds PyTorch. In the emulated guest its pull takes more minutes than
-# HaRP waits for the creation of the container (the pipeline of 1.1.45: 504 after 8 minutes, the pull still running), so the
-# pull starts with the guest, while the cases before the deployment test run, and the test waits for its end.
-(
-    if docker pull --quiet ghcr.io/nextcloud/test-deploy:release > /run/test-deploy-pull.log 2>&1; then
-        echo 'APPAPI_GUEST_PULL=ready'
-    else
-        echo 'APPAPI_GUEST_PULL=failed'
-        cat /run/test-deploy-pull.log
-    fi
-) &
+# The image of the deployment test of AppAPI holds PyTorch; the host pulls it natively and loads it into this engine
+# through port 2375 (appapi_runtime.py, HarpFixture.load_deploy_image), so the emulated guest neither downloads nor
+# unpacks the compressed layers.
 for name in client.crt client.key ca.crt frpc.toml; do
     wget -q -O "/etc/frp/$name" "$metadata/guest/$name"
 done

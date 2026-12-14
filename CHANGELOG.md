@@ -1,5 +1,10 @@
 # Changelog
 
+- 2026-12-14 **1.1.56**
+    - `mwaeckerlin/nextcloud:appapi-harp` is published for amd64 and arm64 under all its tags, the version included. Until now the deploy script of each architecture pushed it under the plain tag `appapi-harp`, so the tag held only the architecture that pushed last, and no version tag existed. The workflow sets `compose-profiles: appapi` of the shared workflow (scratch 1.1.30), which builds, tests and joins it like the other images.
+    - The published images are tested exactly as they are published: the tests run on the images the build pushed, and no longer on images built once more from the cache.
+    - The pipeline publishes the images after eight test jobs per architecture that run in parallel, instead of after one test step of 47 minutes.
+
 - 2026-12-14 **1.1.55**
     - New setting `OIDC_ALLOW_INSECURE_HTTP`: `1` lets the app `user_oidc` accept an OpenID Connect login over plain http, for a Nextcloud behind an ingress without TLS (`PROTOCOL: http`); `0` refuses it again, and unset keeps the saved setting. The start sets the app setting `allow_insecure_http` of `user_oidc` as a lazy boolean, the way `user_oidc` 8.13.0 reads it in `LoginController::isSecure()`, and logs a `warning:` line while it is on. A release of `user_oidc` without that setting gets nothing set, and the log names it. The README describes the trade-off. The suite `oidc` has a new case that runs Nextcloud on plain http: refused without the setting, login through Authentik to Files with it.
     - The pipeline of 1.1.54 passed all 456 tests on amd64 and arm64, and the runner still rejected the run: it compares the identities of the images it uses at the start and the end. Seven external images (`mariadb:latest`, `mysql:8.4`, `collabora/code`, `nats`, `axllent/mailpit`, `mwaeckerlin/redis`, `mwaeckerlin/smtp-relay`) were pulled only during the run, so the runner reported a changed runtime. The workflow now pulls them before the tests, as it already did for `curlimages/curl` and `python`. The runner names these images in one list, and the workflow contract checks that the workflow pulls exactly these images.

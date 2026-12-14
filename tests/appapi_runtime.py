@@ -1,8 +1,10 @@
 """Exercise the shipped HaRP runtime and proxy with owned, isolated fixtures."""
 import base64
 import argparse
+import atexit
 import datetime
 import hashlib
+import http.client
 import ipaddress
 import inspect
 import json
@@ -12,6 +14,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
 from types import SimpleNamespace
 import urllib.error
@@ -23,6 +26,28 @@ from regression_cycle import Case, write_atomic
 TEST_ROOT = Path(__file__).resolve().parent.parent
 ROOT = TEST_ROOT
 SHARED_KEY = 'synthetic-harp-runtime-key-not-a-production-credential'
+# the image the deployment test of AppAPI starts; it holds PyTorch, so the host pulls it before the run
+# (RUNTIME_COUNTERPARTS of regression.py) and loads its uncompressed layers into the engine of the guest
+DEPLOY_IMAGE = 'ghcr.io/nextcloud/test-deploy:release'
+# the whole load, from its start, may take this long: the load took 116 seconds locally, and a test job ends after
+# 20 minutes, so a hung load still ends with its diagnosis inside the job
+DEPLOY_IMAGE_SECONDS = 900
+# the port of the VM container that QEMU forwards to the engine of the guest (hostfwd of vm-launch.py)
+GUEST_ENGINE_PORT = 2375
+# the running or finished load of DEPLOY_IMAGE per VM container, in this process
+DEPLOY_IMAGE_LOADS = {}
+
+
+def stop_deploy_image_loads():
+    """End every load still running when the process ends, such as after a range that stops at the private engine, so
+    no `docker save` outlives the runner; a later run loads into a guest that does not hold the image again."""
+    for result in DEPLOY_IMAGE_LOADS.values():
+        if result['thread'].is_alive():
+            result['stop']('the runner ended')
+            result['thread'].join(30)
+
+
+atexit.register(stop_deploy_image_loads)
 
 
 def project_path(path):
@@ -87,7 +112,7 @@ def disk_lines(log):
     """The readings of the disk of the engine in the log of the private guest, the first and the last four, and the
     lines the guest wrote when it could not prepare that disk."""
     lines = log.splitlines()
-    readings = [line for line in lines if 'APPAPI_GUEST_DISK' in line or 'APPAPI_GUEST_PULL' in line]
+    readings = [line for line in lines if 'APPAPI_GUEST_DISK' in line]
     if len(readings) > 8:
         readings = readings[:4] + ['...'] + readings[-4:]
     failed = next((index for index, line in enumerate(lines) if 'data disk of the guest could not be prepared' in line), None)
@@ -608,6 +633,8 @@ class HarpFixture:
                                                                 'security': security}
                     self.save()
                     print('The real Docker Engine in the software-emulated private VM answers through authenticated HaRP', flush=True)
+                    # the load runs while the cases before the deployment test run; that test waits for its end
+                    self.load_deploy_image()
                     return 2, []
             except (OSError, urllib.error.URLError):
                 pass
@@ -617,6 +644,122 @@ class HarpFixture:
         identity, actual = self.container('vm')
         log = container_logs(identity, 100)
         raise AssertionError('The private VM engine did not become reachable through HaRP: ' + str(actual['State']['Status']) + '\n' + log.replace(SHARED_KEY, '[SYNTHETIC-KEY]'))
+
+    def guest_engine(self):
+        """The VM container and the address of its port 2375, which QEMU forwards to the engine of the private guest."""
+        identity, actual = self.container('vm')
+        address = next(iter(actual['NetworkSettings']['Networks'].values()))['IPAddress']
+        if not ipaddress.ip_address(address).is_private:
+            raise AssertionError('The engine of the private guest must have a private address')
+        return identity, address
+
+    def guest_holds_deploy_image(self, address):
+        connection = http.client.HTTPConnection(address, GUEST_ENGINE_PORT, timeout=60)
+        try:
+            connection.request('GET', '/images/' + DEPLOY_IMAGE + '/json')
+            response = connection.getresponse()
+            response.read()
+            return response.status == 200
+        finally:
+            connection.close()
+
+    def load_deploy_image(self):
+        """Start streaming `docker save` of the amd64 deployment image into POST /images/load of the engine of the guest,
+        unless a load into this guest runs already or the guest holds the image, such as a retained VM. The host store
+        keeps uncompressed layers, so the emulated guest unpacks no gzip. The whole load ends after DEPLOY_IMAGE_SECONDS:
+        then `docker save` is killed and the connection to the guest is shut down."""
+        identity, address = self.guest_engine()
+        running = DEPLOY_IMAGE_LOADS.get(identity)
+        if running and running['thread'].is_alive():
+            return
+        if self.guest_holds_deploy_image(address):
+            return
+        result = {'started': time.monotonic(), 'bytes': 0}
+        lock = threading.Lock()
+        processes = {}
+
+        def stop(reason):
+            with lock:
+                result.setdefault('stopped', reason)
+                if processes.get('save') and processes['save'].poll() is None:
+                    processes['save'].kill()
+                sock = getattr(processes.get('connection'), 'sock', None)
+                if sock is not None:
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+        def load():
+            timer = threading.Timer(DEPLOY_IMAGE_SECONDS, stop,
+                                    ('the load did not end within ' + str(DEPLOY_IMAGE_SECONDS) + ' seconds',))
+            timer.daemon = True
+            timer.start()
+            try:
+                with lock:
+                    if 'stopped' in result:
+                        return
+                    save = processes['save'] = subprocess.Popen(['docker', 'save', '--platform', 'linux/amd64', DEPLOY_IMAGE],
+                                                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                    connection = processes['connection'] = http.client.HTTPConnection(address, GUEST_ENGINE_PORT,
+                                                                                      timeout=DEPLOY_IMAGE_SECONDS)
+
+                def body():
+                    while chunk := save.stdout.read(1 << 20):
+                        result['bytes'] += len(chunk)
+                        yield chunk
+                connection.request('POST', '/images/load?quiet=1', body=body(),
+                                   headers={'Content-Type': 'application/x-tar'}, encode_chunked=True)
+                response = connection.getresponse()
+                result['status'] = response.status
+                result['answer'] = response.read().decode('utf-8', 'replace')
+            except Exception as error:
+                result['error'] = repr(error)
+            finally:
+                timer.cancel()
+                stop_save = processes.get('save')
+                if processes.get('connection'):
+                    processes['connection'].close()
+                if stop_save:
+                    if stop_save.poll() is None:
+                        stop_save.kill()
+                    stop_save.wait(timeout=60)
+                    result['save'] = stop_save.returncode
+                    result['save_error'] = stop_save.stderr.read().decode('utf-8', 'replace')[-1500:]
+                result['seconds'] = time.monotonic() - result['started']
+
+        result['stop'] = stop
+        result['thread'] = threading.Thread(target=load, name='deploy-image-load', daemon=True)
+        DEPLOY_IMAGE_LOADS[identity] = result
+        result['thread'].start()
+        print('The host loads ' + DEPLOY_IMAGE + ' into the engine of the private guest', flush=True)
+
+    def deploy_image_ready(self):
+        """Wait for the load of the deployment image into the guest, at most until DEPLOY_IMAGE_SECONDS after its start;
+        a guest that already holds it, such as a retained VM in a later run, needs none, and one without a load gets it now.
+        A load of this process that failed is reported, not repeated."""
+        identity, address = self.guest_engine()
+        if identity not in DEPLOY_IMAGE_LOADS:
+            self.load_deploy_image()
+        result = DEPLOY_IMAGE_LOADS.get(identity)
+        if result is None:
+            return 'already held by the engine of the guest'
+        # the timer of the load stops it at its deadline; the 90 seconds let `docker save` and the socket end
+        result['thread'].join(max(0, result['started'] + DEPLOY_IMAGE_SECONDS - time.monotonic()) + 90)
+        answer = result.get('answer', '')
+        if (result['thread'].is_alive() or result.get('stopped') or result.get('error') or result.get('status') != 200
+                or result.get('save') != 0 or '"error"' in answer or 'Loaded image: ' + DEPLOY_IMAGE not in answer):
+            raise AssertionError('The host could not load ' + DEPLOY_IMAGE + ' into the engine of the private guest within '
+                                 + str(DEPLOY_IMAGE_SECONDS) + ' seconds: '
+                                 + json.dumps({name: result.get(name) for name in
+                                               ('stopped', 'status', 'error', 'save', 'save_error', 'bytes')})
+                                 + '\nRunning: ' + str(result['thread'].is_alive())
+                                 + '\nAnswer of the engine: ' + answer[-1500:] + '\nThe readings of its disk:\n'
+                                 + '\n'.join(disk_lines(container_logs(identity, 5000))))
+        if not self.guest_holds_deploy_image(address):
+            raise AssertionError('The engine of the private guest confirmed the load of ' + DEPLOY_IMAGE + ' but does not hold it')
+        return ('loaded by the host in ' + str(round(result['seconds'])) + ' seconds, '
+                + str(result['bytes'] // 2 ** 20) + ' MiB')
 
     def cleanup(self):
         self.lifecycle_owner()
@@ -888,20 +1031,10 @@ echo 'APPAPI_DEPLOY_PROTOCOL=' . json_encode($result, JSON_THROW_ON_ERROR) . "\n
             checked = request('/index.php/apps/app_api/daemons/' + daemon + '/check', 'POST')
             if checked.get('success') is not True:
                 raise AssertionError('The actual Nextcloud daemon connection check failed')
-            # the guest pulls the image of the deployment test from its start (guest-init); the container is created
-            # when that pull has ended, because HaRP waits less for the creation than the emulated guest needs
-            pulled = time.monotonic() + 2400
-            while True:
-                guest = container_logs(vm, 20000)
-                if 'APPAPI_GUEST_PULL=ready' in guest:
-                    break
-                if 'APPAPI_GUEST_PULL=failed' in guest:
-                    raise AssertionError('The private guest could not pull the image of the deployment test:\n'
-                                         + guest[guest.index('APPAPI_GUEST_PULL=failed'):][:1500])
-                if time.monotonic() >= pulled:
-                    raise AssertionError('The pull of the image of the deployment test in the private guest did not end within '
-                                         '2400 seconds; the readings of its disk:\n' + '\n'.join(disk_lines(guest)))
-                time.sleep(10)
+            # the host loads the image of the deployment test into the guest from the start of its engine (vm_engine); the
+            # container is created when that load has ended, because HaRP waits less for the creation than the emulated
+            # guest needs to unpack the image
+            print('Deployment image in the private guest: ' + self.fixture.deploy_image_ready(), flush=True)
             try:
                 started = request('/index.php/apps/app_api/daemons/' + daemon + '/test_deploy', 'POST')
             except Exception as error:

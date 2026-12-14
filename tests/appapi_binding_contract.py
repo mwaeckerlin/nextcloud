@@ -296,6 +296,15 @@ class AppAPIBinding(unittest.TestCase):
             fixture.compose_file = directory / 'compose.json'
             fixture.project, fixture.queue_owner = fixture_project, owner
             fixture._state = {'project': fixture_project, 'metadata_url': base, 'url': base}
+
+            # the load of the deployment image into the guest is the boundary of the real engine; the test deploy must
+            # wait for it before it asks Nextcloud for the container
+            def deploy_image_ready():
+                observations['image_ready'] = observations.get('image_ready', 0) + 1
+                if observations['container']:
+                    raise AssertionError('The test deploy started before the deployment image was in the guest')
+                return 'synthetic load'
+            fixture.deploy_image_ready = deploy_image_ready
             deployment = object.__new__(module.TestDeploy)
             deployment.fixture = fixture
             deployment.journey = SimpleNamespace(context=context, state=state, directory=e2e)
@@ -334,7 +343,7 @@ class AppAPIBinding(unittest.TestCase):
                         return result(command, json.dumps(networks))
                     return result(command, json.dumps({'State': {'Running': True}, 'NetworkSettings': {'Networks': networks}, 'Image': 'sha256:synthetic'}))
                 if command[:2] == ['docker', 'logs']:
-                    return result(command, 'The synthetic callback server rejected a stale DNS receipt\nAPPAPI_GUEST_PULL=ready')
+                    return result(command, 'The synthetic callback server rejected a stale DNS receipt')
                 if command[:3] == ['docker', 'exec', 'php']:
                     if 'APPAPI_DEPLOY_PROTOCOL=' in command[-1]:
                         legacy = "'deploy_config' => []" in command[-1]
@@ -380,6 +389,7 @@ class AppAPIBinding(unittest.TestCase):
                     self.assertIn('--ip', connections[1])
                     self.assertEqual(connections[1][connections[1].index('--ip') + 1], second)
                     self.assertEqual(observations['deleted'], 2)
+                    self.assertEqual(observations['image_ready'], 2)
                     self.assertEqual([address for address, _params in observations['registered']], [first, second])
                     if stale:
                         self.assertEqual([row['dns_address'] for row in observations['guest'] if row['requested'] == second][:2], [first, second])
@@ -394,6 +404,72 @@ class AppAPIBinding(unittest.TestCase):
 
     def test_legacy_callback_refuses_a_foreign_private_network(self):
         self.callback_pair(stale=False, foreign=True)
+
+    def test_deploy_image_load_ends_at_its_deadline_and_with_the_runner(self):
+        module = selected_runtime()
+        # an engine that takes the stream of the image and never answers, and a `docker save` that never ends
+        engine = ThreadingHTTPServer(('127.0.0.1', 0), BaseHTTPRequestHandler)
+        engine.closed = False
+
+        class SilentEngine(BaseHTTPRequestHandler):
+            def handle(self):
+                while not engine.closed and self.rfile.read(1 << 16):
+                    pass
+
+        engine.RequestHandlerClass = SilentEngine
+        serving = threading.Thread(target=engine.serve_forever, daemon=True)
+        serving.start()
+        saves = []
+        native_popen = subprocess.Popen
+
+        def save_boundary(command, **keywords):
+            self.assertEqual(command, ['docker', 'save', '--platform', 'linux/amd64', module.DEPLOY_IMAGE])
+            # the stand-in ends when the runner closes its pipe, as `docker save` does
+            child = native_popen([sys.executable, '-c', 'import sys\nwhile True: sys.stdout.buffer.write(bytes(65536))'],
+                                 **keywords)
+            saves.append(child)
+            return child
+
+        fixture = object.__new__(module.HarpFixture)
+        guests = {'identity': 'synthetic-vm-a'}
+        fixture.guest_engine = lambda: (guests['identity'], '127.0.0.1')
+        fixture.guest_holds_deploy_image = lambda _address: False
+        try:
+            with patch.object(module, 'DEPLOY_IMAGE_SECONDS', 3), patch.object(module, 'GUEST_ENGINE_PORT', engine.server_port), \
+                    patch.object(module.subprocess, 'Popen', side_effect=save_boundary), \
+                    patch.object(module, 'container_logs', return_value='APPAPI_GUEST_DISK=16337788 1000 15000000'):
+                started = module.time.monotonic()
+                fixture.load_deploy_image()
+                # a second start for the same guest, such as a rerun of the private engine, starts no second load
+                fixture.load_deploy_image()
+                with self.assertRaisesRegex(AssertionError, r'within 3 seconds(.|\n)*did not end within 3 seconds'
+                                                            r'(.|\n)*"bytes": [1-9](.|\n)*APPAPI_GUEST_DISK=16337788'):
+                    fixture.deploy_image_ready()
+                self.assertLess(module.time.monotonic() - started, 30)
+                self.assertEqual(len(saves), 1)
+                self.assertIsNotNone(saves[0].poll(), 'docker save outlived the deadline of its load')
+                # the end of the runner stops a load that still runs
+                guests['identity'] = 'synthetic-vm-b'
+                fixture.load_deploy_image()
+                streaming = module.time.monotonic() + 10
+                while module.DEPLOY_IMAGE_LOADS['synthetic-vm-b']['bytes'] == 0 and module.time.monotonic() < streaming:
+                    module.time.sleep(0.05)
+                self.assertTrue(module.DEPLOY_IMAGE_LOADS['synthetic-vm-b']['thread'].is_alive())
+                self.assertGreater(module.DEPLOY_IMAGE_LOADS['synthetic-vm-b']['bytes'], 0)
+                module.stop_deploy_image_loads()
+                self.assertFalse(module.DEPLOY_IMAGE_LOADS['synthetic-vm-b']['thread'].is_alive())
+                self.assertEqual(module.DEPLOY_IMAGE_LOADS['synthetic-vm-b']['stopped'], 'the runner ended')
+                self.assertEqual(len(saves), 2)
+                self.assertIsNotNone(saves[1].poll(), 'docker save outlived the runner')
+        finally:
+            engine.closed = True
+            for child in saves:
+                if child.stdout:
+                    child.stdout.close()
+                child.wait(timeout=10)
+            engine.shutdown()
+            engine.server_close()
+            serving.join(timeout=2)
 
     def test_legacy_http_refuses_missing_and_invalid_credentials(self):
         with tempfile.TemporaryDirectory(prefix='appapi-legacy-http-auth-') as folder:

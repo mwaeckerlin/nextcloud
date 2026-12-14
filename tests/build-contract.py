@@ -12,8 +12,10 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 DEFINITION_INPUTS = {
     '*': ('scripts/build-images.py',),
-    'test_workflow_prepares_recorded_images_and_runtime_before_full_tests':
-        ('.github/workflows/docker.yml', 'package.json'),
+    'test_workflow_test_jobs_cover_every_test_once_in_order':
+        ('.github/workflows/docker.yml', 'package.json', 'tests/regression.py'),
+    'test_test_job_records_the_pulled_images_and_prepares_the_runtime_before_its_range':
+        ('tests/ci-test-job.sh', 'tests/regression.py'),
     **{name: ('tests/image-contract.sh', 'create-branches.sh') for name in (
         'test_latest_image_requires_its_three_latest_generated_major_lines',
         'test_latest_image_accepts_three_lines_and_retains_older_lines',
@@ -31,6 +33,9 @@ args = sys.argv[1:]
 with (ROOT / 'docker-invocations.log').open('a') as output:
     output.write(json.dumps(args) + '\\n')
 if args[:2] == ['image', 'inspect']:
+    if (ROOT / 'missing-image').exists() and args[-1].endswith(':appapi-harp'):
+        print('Error response from daemon: No such image: ' + args[-1], file=sys.stderr)
+        sys.exit(1)
     print('sha256:' + hashlib.sha256(args[-1].encode()).hexdigest())
 elif args[0] == 'compose' and 'config' in args:
     components = ('nginx', 'php-fpm', 'notify-push', 'janus', 'coturn', 'signaling', 'appapi-harp')
@@ -89,6 +94,34 @@ class BuildProvenance(unittest.TestCase):
             self.assertEqual(Path(builds[0][builds[0].index('--env-file') + 1]).name, '.env.sample')
             verified = self.invoke(root, fake, '--check')
             self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+
+    def test_pulled_images_are_recorded_without_a_build(self):
+        with tempfile.TemporaryDirectory(prefix='nextcloud-build-pulled-') as directory:
+            root, fake = self.fixture(directory)
+            result = self.invoke(root, fake, '--pulled')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            record = json.loads((root / '.test-results/build.json').read_text())
+            self.assertEqual(sorted(record['images']), sorted('mwaeckerlin/nextcloud:' + name for name in COMPONENTS))
+            self.assertEqual(record['command'], 'pulled')
+            commands = [json.loads(line) for line in (root / 'docker-invocations.log').read_text().splitlines()]
+            self.assertEqual([command for command in commands if command[0] == 'compose' and 'build' in command], [])
+            verified = self.invoke(root, fake, '--check')
+            self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+
+    def test_pulled_fails_where_an_image_is_missing_and_keeps_the_previous_record(self):
+        with tempfile.TemporaryDirectory(prefix='nextcloud-build-pulled-missing-') as directory:
+            root, fake = self.fixture(directory)
+            initial = self.invoke(root, fake)
+            self.assertEqual(initial.returncode, 0, initial.stdout + initial.stderr)
+            path = root / '.test-results/build.json'
+            before = path.read_bytes()
+            (root / 'missing-image').touch()
+            missing = self.invoke(root, fake, '--pulled')
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn('No such image: mwaeckerlin/nextcloud:appapi-harp', missing.stdout + missing.stderr)
+            self.assertEqual(path.read_bytes(), before)
+            both = self.invoke(root, fake, '--pulled', '--check')
+            self.assertNotEqual(both.returncode, 0)
 
     def test_cpp_and_janus_configuration_changes_require_a_new_build(self):
         with tempfile.TemporaryDirectory(prefix='nextcloud-build-inputs-') as directory:
@@ -196,21 +229,51 @@ class GeneratedMajorLines(unittest.TestCase):
 
 
 class WorkflowPreparation(unittest.TestCase):
-    def test_workflow_prepares_recorded_images_and_runtime_before_full_tests(self):
+    def test_workflow_test_jobs_cover_every_test_once_in_order(self):
         import regression
         workflow = regression.workflow_source(ROOT / '.github/workflows/docker.yml')
         content = workflow.read_text()
-        selected = re.search(r'^      test: \|\n((?:        .*\n|\n)+)', content, re.M)
-        script = ''.join(line[8:] if line.startswith('        ') else line
-                         for line in selected[1].splitlines(keepends=True)) if selected else 'npm test'
+        self.assertIsNone(re.search(r'^      test: ', content, re.M), 'the job build runs no test beside test-jobs')
+        self.assertIsNotNone(re.search(r'^      compose-profiles: appapi$', content, re.M))
+        block = re.search(r'^      test-jobs: \|\n((?:        .*\n)+)', content, re.M)
+        self.assertIsNotNone(block, 'docker.yml lists its test-jobs as a JSON block')
+        commands = json.loads(block[1])
+        self.assertEqual(json.loads((ROOT / 'package.json').read_text())['scripts']['test:ci'], 'bash tests/ci-test-job.sh')
+        listed = subprocess.run([sys.executable, str(ROOT / 'tests/regression.py'), '--list'], cwd=ROOT,
+                                capture_output=True, text=True, timeout=600)
+        self.assertEqual(listed.returncode, 0, listed.stderr[-4000:])
+        order = [record['id'] for record in json.loads(listed.stdout)]
+        ranges = []
+        for command in commands:
+            match = re.fullmatch(r'npm run test:ci --(?: --from (\S+))?(?: --to (\S+))?', command)
+            self.assertIsNotNone(match, command)
+            self.assertTrue(match[1] or match[2], 'a test job without a range runs the whole suite: ' + command)
+            for identity in filter(None, match.groups()):
+                self.assertIn(identity, order, command)
+            ranges.append((order.index(match[1]) if match[1] else 0,
+                           order.index(match[2]) if match[2] else len(order) - 1))
+        # the ranges start at the first test, end at the last, and each starts right after the one before it ends
+        self.assertEqual(ranges[0][0], 0)
+        self.assertEqual(ranges[-1][1], len(order) - 1)
+        for (_, end), (start, last) in zip(ranges, ranges[1:]):
+            self.assertEqual(start, end + 1, f'{order[end]} is followed by {order[end + 1]}, not {order[start]}')
+            self.assertLessEqual(start, last)
+
+    def test_test_job_records_the_pulled_images_and_prepares_the_runtime_before_its_range(self):
+        import regression
+        script = (ROOT / 'tests/ci-test-job.sh').read_text()
         journal = '.test-results/ci.json'
-        # every external image the runner inspects, pulled before the run in the order of the workflow
-        pulls = ['curlimages/curl:latest', 'python:latest', 'mariadb:latest', 'mysql:8.4', 'collabora/code', 'nats',
-                 'axllent/mailpit', 'mwaeckerlin/redis', 'mwaeckerlin/smtp-relay']
-        self.assertEqual(sorted(pulls), sorted(regression.RUNTIME_COUNTERPARTS))
-        expected = [['npm', 'run', 'build'], *(['docker', 'pull', image] for image in pulls),
+        selection = ['--from', 'oidc.contract.start-step', '--to', 'oidc.second-login-reuses-user']
+        # every external image the runner inspects, pulled before the run in the order of the script; the image the
+        # AppAPI runtime test loads into its x86_64 guest is pulled for amd64 on every runner
+        pulls = [[image] for image in ('curlimages/curl:latest', 'python:latest', 'mariadb:latest', 'mysql:8.4',
+                                       'collabora/code', 'nats', 'axllent/mailpit', 'mwaeckerlin/redis',
+                                       'mwaeckerlin/smtp-relay')]
+        pulls.append(['--platform', 'linux/amd64', 'ghcr.io/nextcloud/test-deploy:release'])
+        self.assertEqual(sorted(pull[-1] for pull in pulls), sorted(regression.RUNTIME_COUNTERPARTS))
+        expected = [['npm', 'run', 'build', '--', '--pulled'], *(['docker', 'pull', *pull] for pull in pulls),
                     ['npm', 'run', 'test:runtime:prepare', '--', '--journal', journal],
-                    ['npm', 'test', '--', '--journal', journal],
+                    ['npm', 'test', '--', '--journal', journal, *selection],
                     ['npm', 'run', 'test:runtime:cleanup', '--', '--journal', journal]]
         # position in `expected`; the cleanup runs after every failure and its own failure counts only alone
         cleanup, prepare, full = len(expected) - 1, len(expected) - 3, len(expected) - 2
@@ -220,6 +283,8 @@ class WorkflowPreparation(unittest.TestCase):
                 fixture = Path(directory)
                 executable = '#!' + sys.executable + '\n' + (
                                'import json, os, pathlib, sys\n'
+                               # the stacks of the tests choose their profiles; the profile of the workflow stays out
+                               'if "COMPOSE_PROFILES" in os.environ: sys.exit(99)\n'
                                'path = pathlib.Path(os.environ["CI_INVOCATIONS"])\n'
                                'rows = json.loads(path.read_text()) if path.exists() else []\n'
                                'command = [pathlib.Path(sys.argv[0]).name, *sys.argv[1:]]\n'
@@ -233,8 +298,8 @@ class WorkflowPreparation(unittest.TestCase):
                     command.write_text(executable)
                     command.chmod(0o755)
                 calls = fixture / 'commands.json'
-                result = subprocess.run(['bash', '-c', script], cwd=fixture,
-                                        env={'PATH': str(fixture) + os.pathsep + os.defpath,
+                result = subprocess.run(['bash', '-c', script, 'ci-test-job.sh', *selection], cwd=fixture,
+                                        env={'PATH': str(fixture) + os.pathsep + os.defpath, 'COMPOSE_PROFILES': 'appapi',
                                              'CI_INVOCATIONS': str(calls), 'CI_FAILED_STEPS': json.dumps(failed),
                                              'CI_OPERATIONS': json.dumps(expected)},
                                         capture_output=True, text=True, timeout=10)
