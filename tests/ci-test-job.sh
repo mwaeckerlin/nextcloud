@@ -20,17 +20,37 @@ cleanup() {
 trap cleanup EXIT
 npm run build -- --pulled
 # every external image that `runtime_identity` of tests/regression.py inspects is pulled before the run: one
-# pulled during the run counts as a changed runtime, and the runner rejects the whole run
-docker pull curlimages/curl:latest
-docker pull python:latest
-docker pull mariadb:latest
-docker pull mysql:8.4
-docker pull collabora/code
-docker pull nats
-docker pull axllent/mailpit
-docker pull mwaeckerlin/redis
-docker pull mwaeckerlin/smtp-relay
+# pulled during the run counts as a changed runtime, and the runner rejects the whole run. The pulls and the
+# preparation of the test images, which uses none of these images, run at the same time; the range starts after
+# all of them ended, and the first of them that failed, in this order, gives the exit code.
+pids=()
+steps=()
+start() {
+  steps+=("$1")
+  shift
+  "$@" &
+  pids+=("$!")
+}
+start curlimages/curl:latest docker pull curlimages/curl:latest
+start python:latest docker pull python:latest
+start mariadb:latest docker pull mariadb:latest
+start mysql:8.4 docker pull mysql:8.4
+start collabora/code docker pull collabora/code
+start nats docker pull nats
+start axllent/mailpit docker pull axllent/mailpit
+start mwaeckerlin/redis docker pull mwaeckerlin/redis
+start mwaeckerlin/smtp-relay docker pull mwaeckerlin/smtp-relay
 # the guest of the AppAPI runtime test emulates x86_64 on every runner and receives this image from the host
-docker pull --platform linux/amd64 ghcr.io/nextcloud/test-deploy:release
-npm run test:runtime:prepare -- --journal .test-results/ci.json
+start ghcr.io/nextcloud/test-deploy:release docker pull --platform linux/amd64 ghcr.io/nextcloud/test-deploy:release
+start test:runtime:prepare npm run test:runtime:prepare -- --journal .test-results/ci.json
+failed=0
+for index in "${!pids[@]}"; do
+  wait "${pids[$index]}" || {
+    code=$?
+    # the outputs of the parallel steps interleave, so the log names each failed step
+    echo "ci-test-job: ${steps[$index]} failed with exit code $code" >&2
+    [ "$failed" -ne 0 ] || failed=$code
+  }
+done
+[ "$failed" -eq 0 ] || exit "$failed"
 npm test -- --journal .test-results/ci.json "$@"

@@ -430,6 +430,8 @@ db() {
 db "ALTER TABLE oc_appconfig ROW_FORMAT=COMPACT; DROP INDEX share_with_index ON oc_share"
 [[ "$(db "SELECT row_format FROM information_schema.tables WHERE table_schema='nextcloud' AND table_name='oc_appconfig'")" == "Compact" ]] \
   || fail "oc_appconfig could not be set to COMPACT for the test"
+SETUP_CHECK_LINE='nextcloud-setup-check: (no errors and no warnings|[0-9]+ errors and warnings remain)'
+SETUP_CHECKS_BEFORE=$(docker compose logs nextcloud-php-fpm | grep -cE "$SETUP_CHECK_LINE" || true)
 docker compose restart nextcloud-php-fpm >/dev/null
 deadline=$(( $(date +%s) + 600 ))
 while :; do
@@ -446,10 +448,22 @@ while :; do
 done
 grep -q 'oc_appconfig converted after' <<<"$(docker compose logs nextcloud-php-fpm)" \
   || fail "the conversion of oc_appconfig is not in the container log"
-# the setup checks run after the repairs and say what remains
+# the setup checks run after the repairs and say what remains; the log of the
+# container keeps the lines of its earlier starts, so this start adds one
 deadline=$(( $(date +%s) + 300 ))
-until grep -qE 'nextcloud-setup-check: (no errors and no warnings|[0-9]+ errors and warnings remain)' <<<"$(docker compose logs nextcloud-php-fpm)"; do
+until (( $(docker compose logs nextcloud-php-fpm | grep -cE "$SETUP_CHECK_LINE" || true) > SETUP_CHECKS_BEFORE )); do
   (( $(date +%s) > deadline )) && fail "the start wrote no result of the setup checks into the container log"
+  sleep 5
+done
+# the cases after this one reach php-fpm through nginx, which answers 502 until php-fpm serves
+deadline=$(( $(date +%s) + 600 ))
+while :; do
+  HEALTH=$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q nextcloud-php-fpm)")
+  [[ "$HEALTH" == "healthy" ]] && break
+  if (( $(date +%s) > deadline )); then
+    docker compose logs --tail=30 nextcloud-php-fpm >&2 || true
+    fail "nextcloud-php-fpm not healthy after the conversion of the row format (status: '$HEALTH')"
+  fi
   sleep 5
 done
 

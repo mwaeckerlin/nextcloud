@@ -277,21 +277,34 @@ class WorkflowPreparation(unittest.TestCase):
                     ['npm', 'run', 'test:runtime:cleanup', '--', '--journal', journal]]
         # position in `expected`; the cleanup runs after every failure and its own failure counts only alone
         cleanup, prepare, full = len(expected) - 1, len(expected) - 3, len(expected) - 2
+        # the pulls and the preparation run at the same time: each of them waits until all of them started, so a
+        # script that runs them one after the other fails with 98
+        parallel = expected[1:prepare + 1]
         for failed in ((), (0,), (1,), (len(pulls),), (prepare,), (full,), (cleanup,), (full, cleanup), (1, cleanup),
-                       (len(pulls), cleanup)):
+                       (len(pulls), cleanup), (prepare, 1)):
             with self.subTest(failed=failed), tempfile.TemporaryDirectory(prefix='nextcloud-ci-preparation-') as directory:
                 fixture = Path(directory)
                 executable = '#!' + sys.executable + '\n' + (
-                               'import json, os, pathlib, sys\n'
+                               'import fcntl, json, os, pathlib, sys, time\n'
                                # the stacks of the tests choose their profiles; the profile of the workflow stays out
                                'if "COMPOSE_PROFILES" in os.environ: sys.exit(99)\n'
                                'path = pathlib.Path(os.environ["CI_INVOCATIONS"])\n'
-                               'rows = json.loads(path.read_text()) if path.exists() else []\n'
+                               'def rows():\n'
+                               '    with open(str(path) + ".lock", "a") as lock:\n'
+                               '        fcntl.flock(lock, fcntl.LOCK_EX)\n'
+                               '        return json.loads(path.read_text()) if path.exists() else []\n'
                                'command = [pathlib.Path(sys.argv[0]).name, *sys.argv[1:]]\n'
-                               'rows.append(command)\n'
-                               'path.write_text(json.dumps(rows))\n'
+                               'with open(str(path) + ".lock", "a") as lock:\n'
+                               '    fcntl.flock(lock, fcntl.LOCK_EX)\n'
+                               '    recorded = json.loads(path.read_text()) if path.exists() else []\n'
+                               '    path.write_text(json.dumps(recorded + [command]))\n'
                                'operations = json.loads(os.environ["CI_OPERATIONS"])\n'
+                               'parallel = json.loads(os.environ["CI_PARALLEL"])\n'
                                'index = operations.index(command)\n'
+                               'deadline = time.monotonic() + 5\n'
+                               'while command in parallel and sum(row in parallel for row in rows()) < len(parallel):\n'
+                               '    if time.monotonic() > deadline: sys.exit(98)\n'
+                               '    time.sleep(0.02)\n'
                                'sys.exit(40 + index if index in json.loads(os.environ["CI_FAILED_STEPS"]) else 0)\n')
                 for name in ('npm', 'docker'):
                     command = fixture / name
@@ -301,13 +314,30 @@ class WorkflowPreparation(unittest.TestCase):
                 result = subprocess.run(['bash', '-c', script, 'ci-test-job.sh', *selection], cwd=fixture,
                                         env={'PATH': str(fixture) + os.pathsep + os.defpath, 'COMPOSE_PROFILES': 'appapi',
                                              'CI_INVOCATIONS': str(calls), 'CI_FAILED_STEPS': json.dumps(failed),
-                                             'CI_OPERATIONS': json.dumps(expected)},
-                                        capture_output=True, text=True, timeout=10)
+                                             'CI_OPERATIONS': json.dumps(expected), 'CI_PARALLEL': json.dumps(parallel)},
+                                        capture_output=True, text=True, timeout=20)
                 actual = json.loads(calls.read_text()) if calls.is_file() else []
                 first_failure = min((step for step in failed if step != cleanup), default=cleanup if cleanup in failed else None)
-                steps = expected if first_failure in (None, cleanup) else expected[:first_failure + 1] + [expected[cleanup]]
-                self.assertEqual(actual, steps,
-                                 result.stdout + result.stderr)
+                if first_failure == 0:
+                    steps = [expected[0], expected[cleanup]]
+                elif first_failure in (None, cleanup, full):
+                    steps = [expected[0], *parallel, expected[full], expected[cleanup]]
+                else:
+                    steps = [expected[0], *parallel, expected[cleanup]]
+                # the parallel steps start in any order; every one of them ends before the range starts
+                diagnostic = result.stdout + result.stderr
+                if len(steps) == 2:
+                    self.assertEqual(actual, steps, diagnostic)
+                else:
+                    self.assertEqual(actual[:1], steps[:1], diagnostic)
+                    self.assertEqual(sorted(actual[1:len(parallel) + 1]), sorted(parallel), diagnostic)
+                    self.assertEqual(actual[len(parallel) + 1:], steps[len(parallel) + 1:], diagnostic)
+                # the log names every failed parallel step, because their outputs interleave
+                for step in failed:
+                    if 1 <= step <= prepare:
+                        name = 'test:runtime:prepare' if step == prepare else expected[step][-1]
+                        self.assertIn('ci-test-job: ' + name + ' failed with exit code ' + str(40 + step),
+                                      result.stderr, diagnostic)
                 self.assertEqual(result.returncode, 0 if first_failure is None else 40 + first_failure,
                                  result.stdout + result.stderr)
 

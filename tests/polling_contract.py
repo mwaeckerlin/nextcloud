@@ -434,6 +434,10 @@ class PollingOrder(unittest.TestCase):
                     "sh: can't access tty; job control turned off\n" + module.SHARED_KEY + '\n')
             clock = Clock(expired=not (exited or fatal))
             module.time = clock
+            # the load of the deployment image has its own contract in appapi_binding_contract.py;
+            # here it counts only that the poll starts it once, after the engine answered
+            loads = []
+            fixture.load_deploy_image = lambda: loads.append(fixture.state.get('engine_port'))
             namespace = dict(module.__dict__)
             poll, _ = self.appapi_loop(module, tree, path, 'HarpFixture', 'vm_engine', 600,
                                       namespace, ('self',), tail=True)
@@ -459,9 +463,12 @@ class PollingOrder(unittest.TestCase):
                     self.assertEqual(fixture.state['engine_port'], 24001)
                     self.assertEqual(fixture.state['guest_runtime_observation']['container'], identity)
                     self.assertEqual(fixture.state['guest_runtime_observation']['kernel'], 'private-test-kernel')
+                    self.assertEqual(loads, [24001], 'The answering engine must start the load of the deployment image once')
                 else:
                     with self.assertRaisesRegex(AssertionError, 'did not become reachable through HaRP'):
                         poll(fixture)
+            if not available:
+                self.assertEqual(loads, [], 'An engine that never answered must not start a load')
             self.assertEqual(clock.sleeps, [], 'A completed or expired VM observation must not sleep')
             self.assertLessEqual(len(calls), 1)
             process.helper(owner, 'rm', '-f', identity)

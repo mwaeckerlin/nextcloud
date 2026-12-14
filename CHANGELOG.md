@@ -1,5 +1,9 @@
 # Changelog
 
+- 2026-12-14 **1.1.57**
+    - The pipeline of 1.1.56 failed in two test jobs per architecture, with no image defect. In the job up to `appapi.runtime.private-engine` the polling contract of the private engine failed with `KeyError: 'Networks'`: since 1.1.56 the poll starts the load of the deployment image, and the controlled Docker of the contract holds no network. The contract now counts only that an answering engine starts the load once and an engine that never answered starts none; the load has its own contract. In the e2e job, the case of the old row format restarted php-fpm and ended before php-fpm served again, so the next cases got `502` from nginx, which the full run had not shown. The case now waits until php-fpm is healthy, and for a result of the setup checks that this start writes, since the container log also holds those of earlier starts.
+    - Each test job pulls its images and prepares its test images at the same time. In 1.1.56 these steps took 3 minutes one after the other, and the job of the two deployment tests took 16.2 minutes on arm64.
+
 - 2026-12-14 **1.1.56**
     - `mwaeckerlin/nextcloud:appapi-harp` is published for amd64 and arm64 under all its tags, the version included. Until now the deploy script of each architecture pushed it under the plain tag `appapi-harp`, so the tag held only the architecture that pushed last, and no version tag existed. The workflow sets `compose-profiles: appapi` of the shared workflow (scratch 1.1.30), which builds, tests and joins it like the other images.
     - The published images are tested exactly as they are published: the tests run on the images the build pushed, and no longer on images built once more from the cache.
