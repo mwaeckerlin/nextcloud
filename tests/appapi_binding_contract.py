@@ -600,6 +600,67 @@ class AppAPIBinding(unittest.TestCase):
             self.assertTrue(handler.close_connection)
             self.assertEqual(handler.wfile.getvalue(), b'')
 
+    def test_legacy_observer_answers_head_without_a_body_on_a_kept_alive_connection(self):
+        # AppAPI sends `HEAD /_ping` without an API version right before the container creation; a body after the answer
+        # to HEAD is read as the status line of the next answer on the same connection (cURL error 8 at the creation).
+        # The forwarded `/_ping` closes its connection, so the creation opens a new one; the answer the observer gives
+        # itself keeps the connection open, and `GET /echo` follows on it
+        with tempfile.TemporaryDirectory(prefix='appapi-legacy-head-') as folder:
+            namespace = selected_observer(Path(folder))
+            (Path(folder) / 'legacy-engine').write_text(json.dumps({'user': 'app_api_haproxy_user',
+                'shared_key': 'synthetic-head-key', 'engine_port': 24001, 'port': 23017}))
+            authorization = {'Authorization': 'Basic ' + base64.b64encode(b'app_api_haproxy_user:synthetic-head-key').decode()}
+            server = ThreadingHTTPServer(('127.0.0.1', 0), namespace['Observer'])
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            requests = []
+
+            class Engine:
+                def __init__(self, status, content):
+                    self.status, self.content = status, io.BytesIO(content)
+                    self.headers = {'Content-Type': 'text/plain', 'Content-Length': str(len(content))}
+
+                def read1(self, count=-1):
+                    return self.content.read(count)
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *_arguments):
+                    return False
+
+            def engine(query, **_keywords):
+                requests.append((query.get_method(), query.full_url))
+                return Engine(200, b'OK') if query.full_url.endswith('/_ping') else Engine(201, b'{"Id":"synthetic"}')
+
+            client = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=10)
+            try:
+                thread.start()
+                with patch.object(namespace['urllib'].request, 'urlopen', side_effect=engine), redirect_stdout(io.StringIO()):
+                    client.request('HEAD', '/_ping', headers=authorization)
+                    response = client.getresponse()
+                    self.assertEqual((response.status, response.read()), (200, b''))
+                    self.assertEqual(response.getheader('Connection'), 'close')
+                    client.request('POST', '/v1.44/containers/create?name=synthetic-container', body=b'{}',
+                                   headers=authorization | {'Content-Type': 'application/json'})
+                    response = client.getresponse()
+                    self.assertEqual((response.status, response.read()), (201, b'{"Id":"synthetic"}'))
+                    # an answer the observer gives itself, for a path it does not know
+                    client.request('HEAD', '/synthetic-unknown')
+                    response = client.getresponse()
+                    self.assertEqual((response.status, response.read()), (404, b''))
+                    self.assertIsNone(response.getheader('Connection'))
+                    client.request('GET', '/echo')
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(json.loads(response.read())['path'], '/echo')
+                self.assertEqual(requests, [('HEAD', 'http://legacy-engine:2375/_ping'),
+                    ('POST', 'http://legacy-engine:2375/v1.44/containers/create?name=synthetic-container')])
+            finally:
+                client.close()
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=2)
+
     def test_legacy_observer_answers_an_engine_failure_with_its_cause(self):
         with tempfile.TemporaryDirectory(prefix='appapi-legacy-failure-') as folder:
             namespace = selected_observer(Path(folder))

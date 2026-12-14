@@ -1,5 +1,9 @@
 # Changelog
 
+- 2026-12-14 **1.1.54**
+    - `appapi.runtime.legacy-test-deploy` failed with `cURL error 8: Invalid status line` at the container creation because of the observer of the test. Right before the creation, AppAPI sends `HEAD /_ping` without an API version (`DockerActions::isPodman`). The observer forwarded only versioned paths, answered this request with 404 and wrote the JSON body of that answer although the request was `HEAD`. AppAPI sent the creation over the same kept-alive connection and read the remaining body as the status line of its answer. The observer now forwards `/_ping` to the engine and writes no body for any answer to `HEAD`. A new binding contract case sends both request pairs over one connection.
+    - The VM of the AppAPI runtime test gets 2048MB of memory instead of 1280MB: QEMU needed 1.29GB during the pull of the deployment image, and the kernel stopped it at the limit. A failed guest check names the time, the load of the host, the Docker state of the VM and the observer, and log lines with their times.
+
 - 2026-12-10 **1.1.53**
     - The pipeline of 1.1.52 passed 454 of 455 tests on both architectures and failed `appapi.runtime.legacy-test-deploy` again, now with the log of the observer in its error: the engine answered the container creation with 201, and AppAPI still reported `cURL error 8: Invalid status line` for it; the observer then failed writing the answer with a broken pipe, so AppAPI closed the connection after reading the head of the answer or bytes that precede it. A local keep-alive sequence with curl 8.18 (200, 201, 404 and chunked answers) could not reproduce it. The observer now answers every legacy request on a connection of its own (`Connection: close`), so no earlier answer can precede a status line, and it logs the request headers, the engine headers and the first bytes it sends to AppAPI.
 

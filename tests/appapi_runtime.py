@@ -1,6 +1,7 @@
 """Exercise the shipped HaRP runtime and proxy with owned, isolated fixtures."""
 import base64
 import argparse
+import datetime
 import hashlib
 import ipaddress
 import inspect
@@ -50,8 +51,8 @@ def run(command, timeout=60, environment=None, standard_input=None):
     return result.stdout.strip()
 
 
-def container_logs(identity, lines):
-    result = subprocess.run(['docker', 'logs', '--tail', str(lines), identity],
+def container_logs(identity, lines, timestamps=False):
+    result = subprocess.run(['docker', 'logs', *(['--timestamps'] if timestamps else []), '--tail', str(lines), identity],
                             capture_output=True, text=True, timeout=30)
     if result.returncode:
         raise AssertionError('The owned container log could not be read: ' + result.stderr)
@@ -65,8 +66,14 @@ def guest_evidence(fixture, receipt, address):
         from media_runtime import memory_available
         lines = ['Guest-state receipt: ' + json.dumps(receipt) + ', expected dns_address ' + address,
                  'MemAvailable of the host at the failure: ' + memory_available()]
+        # with the time of every line: a guest that stopped writing differs from one whose requests succeed quietly
+        lines.append('Failure observed at ' + datetime.datetime.now(datetime.timezone.utc).isoformat()
+                     + ', load of the host: ' + Path('/proc/loadavg').read_text().strip())
         for name in ('vm', 'observer'):
-            lines.append('End of the log of the ' + name + ':\n' + container_logs(fixture.container(name)[0], 80))
+            # the state Docker keeps: a stopped, paused or restarted container ends its log as a frozen guest does
+            lines.append('State of the ' + name + ': ' + run(['docker', 'inspect', '--format',
+                '{{json .State}} {{.RestartCount}} {{index .Config.Labels "com.docker.compose.project"}}', fixture.container(name)[0]]))
+            lines.append('End of the log of the ' + name + ':\n' + container_logs(fixture.container(name)[0], 80, timestamps=True))
         # the files the observer serves to the guest, with their sizes: the guest asks `/guest/nextcloud-host`
         lines.append('Files in /run/harp/metadata of the observer: ' + run(
             ['docker', 'exec', fixture.container('observer')[0], 'python3', '-c',
@@ -549,7 +556,9 @@ class HarpFixture:
             'build': {'context': str(self.fixture_sources), 'dockerfile': 'Dockerfile.vm'},
             'user': '65532:65532', 'read_only': True,
             'cap_drop': ['ALL'], 'security_opt': ['no-new-privileges:true'],
-            'mem_limit': '1280m', 'cpus': '2',
+            # QEMU holds the 1024MiB of the guest plus its translation cache and its own memory: during the pull of the
+            # deployment image it reached 1.29GB and the limit of 1280m killed it (kernel log, 2026-12-14)
+            'mem_limit': '2048m', 'cpus': '2',
             'environment': {'APPAPI_VM_METADATA': 'http://' + observer_ip + ':8088'},
             'volumes': [volume + ':/data'], 'tmpfs': ['/tmp:uid=65532,gid=65532,mode=1777'],
             'networks': {'fixture': {'aliases': ['legacy-engine']}}, 'labels': {'claude.machine-run': self.owner}}

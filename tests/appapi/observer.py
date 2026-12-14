@@ -30,6 +30,10 @@ class Recorder:
     def flush(self):
         return self.stream.flush()
 
+    def __getattr__(self, name):
+        # closed, close and the rest of the stream, which the handler uses in finish(), also after a failed write
+        return getattr(self.stream, name)
+
 
 class Observer(BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
@@ -43,10 +47,14 @@ class Observer(BaseHTTPRequestHandler):
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(content)))
         self.end_headers()
-        self.wfile.write(content)
+        # an answer to HEAD carries no body: on a kept-alive connection the client reads those bytes as the status line
+        # of its next answer
+        if self.command != 'HEAD':
+            self.wfile.write(content)
 
     def forward_legacy_docker(self):
-        if not re.match(r'^/v[0-9]+\.[0-9]+/', urlsplit(self.path).path):
+        # AppAPI asks `HEAD /_ping` without an API version right before it creates a container (DockerActions::isPodman)
+        if not re.match(r'^/_ping$|^/v[0-9]+\.[0-9]+/', urlsplit(self.path).path):
             return False
         settings = METADATA / 'legacy-engine'
         if not settings.is_file():
