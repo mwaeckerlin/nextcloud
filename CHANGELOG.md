@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-15 **1.0.9**
+    - The hourly check no longer starts the branches `new-30` to `new-32`, which are no longer built since version 1.1.59 of `new`: the rule of `new-NN` in the workflow and the branch contract name 33 to 39. The legacy image is unchanged.
+
 - 2026-11-01 **1.0.8**
     - The workflow and the branch contract name the second names of `new-30` to `new-35`, `nginx-30` and `php-fpm-30` beside `nginx-nc30` and `php-fpm-nc30`, as on `new`; the legacy image is unchanged.
 

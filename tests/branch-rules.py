@@ -4,11 +4,11 @@
 The scheduled run of the default branch starts `docker.yml` on every branch a
 rule of `branch-tags` matches (shared workflow of mwaeckerlin/scratch, matched
 in full with Python's re.fullmatch). Every version branch must be built, so
-its image gets the PHP fixes of its base: new-30 to new-35, new-30 to new-32
-on the older PHP branches of mwaeckerlin/php-fpm, and the legacy branches 13
-to 35, those of 13 to 23 too, whose Nextcloud refuses the PHP of jammy. A
-branch that only resembles a version branch, such as new-29 or new-33-cve,
-matches no rule.
+its image gets the PHP fixes of its base: new-33 to new-35, the lines that
+create-branches.sh of the branch new generates, and the legacy branches 13
+to 35, those of 13 to 23 too, whose Nextcloud refuses the PHP of jammy. The
+lines new-30 to new-32 are no longer built, and a branch that only resembles
+a version branch, such as new-29 or new-33-cve, matches no rule either.
 Branch new-NN publishes nginx-ncNN and nginx-ncNN-vX.Y.Z, branch new nginx
 and nginx-vX.Y.Z, each also with the day of the build; no tag carries a
 version without its leading «v».
@@ -51,8 +51,8 @@ def tags(branch, tag, version='1.2.3', date='20261026'):
         result += [alias_base, f'{alias_base}-{date}', alias_named, f'{alias_named}-{date}']
     return result
 
-built = {'new': '', **{f'new-{v}': f'-nc{v}' for v in range(30, 36)}, 'master': '', **{str(v): f'-{v}' for v in range(13, 36)}}
-unbuilt = ['new-29', 'new-33-cve', '12', '33-cve']
+built = {'new': '', **{f'new-{v}': f'-nc{v}' for v in range(33, 36)}, 'master': '', **{str(v): f'-{v}' for v in range(13, 36)}}
+unbuilt = ['new-29', 'new-30', 'new-31', 'new-32', 'new-33-cve', '12', '33-cve']
 # a version never stands without its leading «v»: nginx-v1.2.3, nginx-nc35-v1.2.3
 expected_tags = {
     'new': ['nginx', 'nginx-20261026', 'nginx-v1.2.3', 'nginx-v1.2.3-20261026'],
@@ -60,7 +60,7 @@ expected_tags = {
     # php-fpm-35 gets the image of new-35 with its PHP
     **{f'new-{v}': [f'nginx-nc{v}', f'nginx-nc{v}-20261026', f'nginx-nc{v}-v1.2.3', f'nginx-nc{v}-v1.2.3-20261026',
                     f'nginx-{v}', f'nginx-{v}-20261026', f'nginx-{v}-v1.2.3', f'nginx-{v}-v1.2.3-20261026']
-       for v in range(30, 36)},
+       for v in range(33, 36)},
     'master': ['latest', '20261026', 'v1.2.3', 'v1.2.3-20261026'],
 }
 
