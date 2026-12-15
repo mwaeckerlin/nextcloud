@@ -67,5 +67,5 @@ jobs:
           "npm run test:ci -- --from talk.media.startup --to talk.turn.authentication",
           "npm run test:ci -- --from appapi.runtime.actual-test-deploy"
         ]
-      branch-tags: '[{"branch": "new-(3[0-9])", "suffix": "-nc\\1", "aliases": ["-\\1"], "version": "v"}, {"branch": "new", "suffix": "", "version": "v"}, {"branch": "(1[3-9]|2[0-9]|3[0-9])", "suffix": "-\\1", "version": "v"}, {"branch": "master", "suffix": "", "version": "v"}]'
+      branch-tags: '[{"branch": "new-(3[3-9])", "suffix": "-nc\\1", "aliases": ["-\\1"], "version": "v"}, {"branch": "new", "suffix": "", "version": "v"}, {"branch": "(1[3-9]|2[0-9]|3[0-9])", "suffix": "-\\1", "version": "v"}, {"branch": "master", "suffix": "", "version": "v"}]'
     secrets: inherit

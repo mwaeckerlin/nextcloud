@@ -52,10 +52,19 @@ def assertion_case(identity, action, expected):
     return Case(identity, execute, definition=json.dumps({'id': identity, 'expected': expected}, sort_keys=True))
 
 
+def generated_lines():
+    """The major versions create-branches.sh generates, START_VERSION to END_VERSION."""
+    source = (ROOT / 'create-branches.sh').read_text()
+    first, last = (int(re.search(rf'^{name}="\$\{{{name}:-(\d+)\}}"$', source, re.MULTILINE)[1])
+                   for name in ('START_VERSION', 'END_VERSION'))
+    return range(first, last + 1)
+
+
 def build_cases(options):
     workflow = options.workflow or ROOT / '.github/workflows/docker.yml'
     rules, patterns = rules_from(workflow)
-    built = {'new': '', **{f'new-{version}': f'-nc{version}' for version in range(30, 36)},
+    lines = generated_lines()
+    built = {'new': '', **{f'new-{version}': f'-nc{version}' for version in lines},
              'master': '', **{str(version): f'-{version}' for version in range(13, 36)}}
     cases = []
     for branch, expected in built.items():
@@ -68,7 +77,7 @@ def build_cases(options):
         **{f'new-{version}': [f'nginx-nc{version}', f'nginx-nc{version}-20261026',
             f'nginx-nc{version}-v1.2.3', f'nginx-nc{version}-v1.2.3-20261026',
             f'nginx-{version}', f'nginx-{version}-20261026', f'nginx-{version}-v1.2.3',
-            f'nginx-{version}-v1.2.3-20261026'] for version in range(30, 36)},
+            f'nginx-{version}-v1.2.3-20261026'] for version in lines},
         'master': ['latest', '20261026', 'v1.2.3', 'v1.2.3-20261026'],
     }
     for branch, expected in expected_tags.items():
@@ -79,7 +88,9 @@ def build_cases(options):
             lambda branch=branch: [tag for tag in tags(rules, branch, 'nginx') if re.search(r'(^|-)\d+\.\d+\.\d+', tag)], []))
         cases.append(assertion_case('branch.push.' + branch,
             lambda branch=branch: any(fnmatch.fnmatchcase(branch, pattern) for pattern in patterns), True))
-    for branch in ('new-29', 'new-33-cve', '12', '33-cve'):
+    # the hourly check of the shared workflow builds every branch a rule names, so a line
+    # below the generated ones, such as an old new-30 still on the remote, matches none
+    for branch in (*(f'new-{version}' for version in range(lines.start - 3, lines.start)), 'new-29', 'new-33-cve', '12', '33-cve'):
         cases.append(assertion_case('branch.unbuilt.' + branch,
             lambda branch=branch: rule_of(rules, branch)[1], None))
 

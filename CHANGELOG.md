@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-15 **1.1.60**
+    - The hourly check no longer builds `new-30` to `new-32`. It builds every branch a rule of `branch-tags` names, and the rule for `new-NN` still named 30 to 39, so after 1.1.59 the hourly check started the three old branches again and their failing runs held runners. The rule now names 33 to 39, and the branch test derives the built and the unbuilt lines from `create-branches.sh`, so the two cannot drift apart.
+
 - 2026-12-15 **1.1.59**
     - A push to `new` builds only the current Nextcloud major version and its two predecessors, `new-33` to `new-35`. The lines 30 to 32 are no longer built; their last published images stay on Docker Hub. `create-branches.sh` starts at 33 and pins no PHP image anymore, so every generated line builds on the newest PHP its release accepts.
 
