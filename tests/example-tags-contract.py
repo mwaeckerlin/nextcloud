@@ -197,7 +197,8 @@ class ExampleImageTags(unittest.TestCase):
             self.assertEqual(path.read_bytes(), original)
 
     def test_real_example_matches_own_version(self):
-        result = self.invoke(ROOT, 'new', check=True)
+        # the branch comes from the checkout: a generated major branch such as new-34 carries the tags -nc34-v…
+        result = self.invoke(ROOT, check=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_version_hook_stages_exactly_the_two_changed_own_example_files(self):

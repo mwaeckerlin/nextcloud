@@ -1,5 +1,10 @@
 # Changelog
 
+- 2026-12-15 **1.1.58**
+    - The pipelines of the generated branches failed two tests that the branch `new` passes. On `new-34` (run 49489660077):
+        - `example-tags.ExampleImageTags.test_real_example_matches_own_version` compared the examples with the tags of the branch `new`, while a generated branch carries its own, such as `-nc34-v1.1.57`. This had failed on every generated branch since 1.1.27. The test now takes the branch from the checkout.
+        - The Talk case wrote its manual TURN server as an encrypted string. Talk 24 of Nextcloud 34 reads this setting without decryption, so it found no TURN server. The case now writes plain JSON there, as `talk-signaling.php` does; Talk 25 still gets its encrypted array.
+
 - 2026-12-14 **1.1.57**
     - The pipeline of 1.1.56 failed in two test jobs per architecture, with no image defect. In the job up to `appapi.runtime.private-engine` the polling contract of the private engine failed with `KeyError: 'Networks'`: since 1.1.56 the poll starts the load of the deployment image, and the controlled Docker of the contract holds no network. The contract now counts only that an answering engine starts the load once and an engine that never answered starts none; the load has its own contract. In the e2e job, the case of the old row format restarted php-fpm and ended before php-fpm served again, so the next cases got `502` from nginx, which the full run had not shown. The case now waits until php-fpm is healthy, and for a result of the setup checks that this start writes, since the container log also holds those of earlier starts.
     - Each test job pulls its images and prepares its test images at the same time. In 1.1.56 these steps took 3 minutes one after the other, and the job of the two deployment tests took 16.2 minutes on arm64.

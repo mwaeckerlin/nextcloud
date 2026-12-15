@@ -56,7 +56,9 @@ function turnContractWrite(array $servers): void {
     if ($type === IAppConfig::VALUE_ARRAY) {
         $appConfig->setValueArray('spreed', 'turn_servers', $servers, false, true);
     } else {
-        $appConfig->setValueString('spreed', 'turn_servers', json_encode($servers, JSON_THROW_ON_ERROR), false, true);
+        // Talk 24 (Nextcloud 34) reads this string without decryption, so the list stays plain JSON, as
+        // talk-signaling.php writes it; an encrypted value reads there as no server at all
+        $appConfig->setValueString('spreed', 'turn_servers', json_encode($servers, JSON_THROW_ON_ERROR));
     }
 }
 
