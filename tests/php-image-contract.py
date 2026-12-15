@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / 'scripts/php-image.py'
 DEFINITION_INPUTS = {
     '*': ('scripts/php-image.py',),
-    'test_the_wiring_hands_the_image_to_the_build_and_keeps_the_pins_of_the_old_branches': (
+    'test_the_wiring_hands_the_image_to_the_build_and_no_branch_pins_it': (
         'scripts/php-image.py', 'php-fpm/docker-compose.yml', 'php-fpm/Dockerfile', '.github/workflows/docker.yml',
         'create-branches.sh'),
     'test_the_build_script_gives_the_derived_image_to_the_compose_build': (
@@ -158,7 +158,7 @@ class PhpImage(unittest.TestCase):
                     self.assertEqual(f'{tag[1]}.{tag[2]}', max(wanted, key=lambda t: tuple(map(int, t.split('.')))),
                                      'a newer published tag in range exists')
 
-    def test_the_wiring_hands_the_image_to_the_build_and_keeps_the_pins_of_the_old_branches(self):
+    def test_the_wiring_hands_the_image_to_the_build_and_no_branch_pins_it(self):
         compose = (ROOT / 'php-fpm/docker-compose.yml').read_text()
         # a mapping with no value: the argument comes from the environment and is not passed where it is unset;
         # the list form `- PHP_FPM_IMAGE` fails in the fixture that rewrites the rendered configuration
@@ -169,8 +169,9 @@ class PhpImage(unittest.TestCase):
         caller = (ROOT / '.github/workflows/docker.yml').read_text()
         self.assertIn('pre-build: test ! -f scripts/php-image.py || python3 scripts/php-image.py >> "$GITHUB_ENV"', caller)
         branches = (ROOT / 'create-branches.sh').read_text()
-        pins = dict(re.findall(r'^\s+(\d+)\) php_fpm_image="mwaeckerlin/php-fpm:([0-9.]+)" ;;$', branches, re.MULTILINE))
-        self.assertEqual(pins, {'30': '8.3', '31': '8.4', '32': '8.4'})
+        # every generated line builds on the PHP that scripts/php-image.py derives from its release
+        self.assertNotIn('PHP_FPM_IMAGE', branches, 'the branch generator pins no PHP image')
+        self.assertIn('ARG SOURCE_FILE=', branches)
 
     def test_the_real_versioncheck_of_nextcloud_gives_its_range(self):
         import importlib.util

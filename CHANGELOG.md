@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-15 **1.1.59**
+    - A push to `new` builds only the current Nextcloud major version and its two predecessors, `new-33` to `new-35`. The lines 30 to 32 are no longer built; their last published images stay on Docker Hub. `create-branches.sh` starts at 33 and pins no PHP image anymore, so every generated line builds on the newest PHP its release accepts.
+
 - 2026-12-15 **1.1.58**
     - The pipelines of the generated branches failed two tests that the branch `new` passes. On `new-34` (run 49489660077):
         - `example-tags.ExampleImageTags.test_real_example_matches_own_version` compared the examples with the tags of the branch `new`, while a generated branch carries its own, such as `-nc34-v1.1.57`. This had failed on every generated branch since 1.1.27. The test now takes the branch from the checkout.

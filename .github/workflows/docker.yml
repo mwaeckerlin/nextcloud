@@ -6,17 +6,16 @@
 # Nextcloud upgrades one major version at a time, so every major version has
 # its own branch and its own tags. The same file stands on every live branch:
 #   new      -> nginx, php-fpm                 (current release)
-#   new-NN   -> nginx-ncNN, php-fpm-ncNN       (major version NN, from 30)
+#   new-NN   -> nginx-ncNN, php-fpm-ncNN       (major version NN)
 #               and nginx-NN, php-fpm-NN       (alias: the names before nc)
 #   master   -> latest                         (legacy single image)
 #   NN       -> NN                             (legacy, major version NN)
-# A push to new also rebuilds new-30 to new-35: once its images are deployed,
-# the shared workflow runs create-branches.sh on the pushed commit and builds
-# every branch it pushed, so each major version publishes the version just
-# pushed; that push needs «contents: write». A push to master rebuilds the
-# legacy branches 13 to 35 the same way. Nextcloud 30 to 32 refuse PHP 8.5,
-# so create-branches.sh builds new-30 on mwaeckerlin/php-fpm:8.3 and new-31
-# and new-32 on mwaeckerlin/php-fpm:8.4.
+# A push to new also rebuilds new-33 to new-35, the current major version and
+# its two predecessors: once its images are deployed, the shared workflow runs
+# create-branches.sh on the pushed commit and builds every branch it pushed, so
+# each major version publishes the version just pushed; that push needs
+# «contents: write». A push to master rebuilds the legacy branches 13 to 35 the
+# same way.
 #
 # Every rule carries «version»: a published version never stands without its
 # leading «v», so the tags read nginx-vX.Y.Z and nginx-ncNN-vX.Y.Z, the same

@@ -86,7 +86,7 @@ use --> [*]
 | Constraint | Source |
 | --- | --- |
 | `nginx` builds on `mwaeckerlin/nginx`, `php-fpm` on `mwaeckerlin/php-fpm`, and `notify-push`, `signaling`, `janus` and `coturn` on `mwaeckerlin/scratch`; the [build stages](#build-stage) use `mwaeckerlin/build` or `mwaeckerlin/very-base`. The optional `appapi-harp` retains its upstream runtime. | Dockerfiles |
-| `mwaeckerlin/php-fpm` carries the current PHP of its distribution, 8.5, which major versions 30 to 32 refuse; they build on `mwaeckerlin/php-fpm:8.3` and `:8.4`. | README, `create-branches.sh` |
+| `mwaeckerlin/php-fpm` carries the current PHP of its distribution, 8.5; each major version builds on the newest PHP its release accepts. | README, `scripts/php-image.py` |
 | The platform upgrades one major version at a time. | README, «Tags and Branches» |
 | PHP-FPM starts its installation, upgrade and background work through PHP with `proc_open`. The signaling and media entry points validate settings and execute the service directly; the optional [deploy daemon](#deploy-daemon) uses its upstream supervisor. | `php-fpm/office-bootstrap.php`, `signaling/init.cpp`, `janus/init.cpp`, `coturn/init.cpp`, `appapi-harp/` |
 | The standard stack injects passwords as secret files under `/run/secrets/`; image variables remain available as legacy overrides. | `docker-compose.yml`, README |
@@ -161,7 +161,7 @@ stack --> store : app installation
 | `custom.config.php` in the `config` volume reads the environment at every request; a saved value stays where no variable is set. | Saved administrator settings apply at the next request; changed Docker environment values require recreating the container. | F9, F12, F13 |
 | A separate stage signs core and the shipped apps with a CA of the build beside the CA of the release. | The images change files of the release, and the integrity check stays on. | F11 |
 | Upstreams of `nginx` stand in variables, resolved per request through the DNS of the [container engine](#container-engine). | `nginx` starts before the other services and answers 502 until their names exist. | F4, F8, F14, F15 |
-| One branch `new`, from which `create-branches.sh` writes the [version branches](#version-branch) `new-30` to `new-35`. | Every major version carries the same change. | F5, F6 |
+| One branch `new`, from which `create-branches.sh` writes the [version branches](#version-branch) `new-33` to `new-35`. | Every major version carries the same change. | F5, F6 |
 | Signaling, [media gateway](#media-gateway), [TURN server](#turn-server) and [message bus](#message-bus) in the standard compose stack. | Group calls forward media through the server, and clients behind firewalls can use authenticated relay. | F15 |
 | The [deploy daemon](#deploy-daemon) is enabled through an explicit profile and overlay. | Ordinary operation needs no Docker administration access for [external apps](#external-apps). | F16 |
 | `scripts/sync-example-images.py` reads the project version and branch. | Version changes, builds, deployment and [version-branch](#version-branch) generation update the same image references. | F17 |
@@ -426,7 +426,7 @@ Every 10 seconds `health.php` sends a FastCGI request for `status.php` to the lo
 node "[[#ci-service CI service]]" as ci {
   component "branch new" as new
   component "create-branches.sh" as create
-  component "branches new-30 to new-35" as vb
+  component "branches new-33 to new-35" as vb
   component "branches master, 13 to 35\nlegacy image" as legacy
 }
 node "[[#image-registry Image registry]]" as reg
@@ -440,7 +440,7 @@ legacy --> reg : latest, NN
 
 </details>
 
-`.github/workflows/docker.yml` stands on every live branch and calls the shared workflow `mwaeckerlin/scratch/.github/workflows/docker-image.yml@master` on a push to `master`, `new`, `new-*`, `1[3-9]`, `2[0-9]` or `3[0-9]`, every hour at minute 17 and on a manual start with the input `build`. Its rules give branch `new-NN` (NN from 30 to 39) the suffix `-ncNN` and the alias `-NN`, the name before `nc`, `new` none, a legacy branch `NN` the suffix `-NN`, `master` none, and every published version the prefix `v`. With version 1.1.27 of `package.json`, branch `new-35` publishes `nginx-nc35`, `nginx-nc35-<YYYYMMDD>`, `nginx-nc35-v1.1.27` and `nginx-nc35-v1.1.27-<YYYYMMDD>`, the same image as `nginx-35` with the same date and version, and so on for `php-fpm`, `notify-push`, `signaling`, `janus`, `coturn` and `appapi-harp`; branch `new` publishes the same without `-nc35`. Builds include the `appapi` profile (`compose-profiles: appapi`) so the optional image is published as well, for both architectures. The images are tested in eight test jobs per architecture (`test-jobs`), each one range of the runner through `tests/ci-test-job.sh`, on the images the job build pushed, and are published only after every test job succeeded. `scripts/sync-example-images.py` updates the image references of the examples from the same project version and branch. After a green deploy of a push to `new` the job `versions` runs `create-branches.sh` with the pushed commit, which writes `new-30` to `new-35` with their `SOURCE_FILE`, on `new-30` to `new-32` with `PHP_FPM_IMAGE` `mwaeckerlin/php-fpm:8.3` and `:8.4`, and the date in `rebuilt`, pushes them, and the workflow builds each of them with `build=true`. The [legacy image](#legacy-image) is web server, PHP and the platform in one container, built from `master` and the branches `13` to `35` on `mwaeckerlin/ubuntu-base`, `jammy` up to 30 and `noble` from 31, for amd64 and arm64.
+`.github/workflows/docker.yml` stands on every live branch and calls the shared workflow `mwaeckerlin/scratch/.github/workflows/docker-image.yml@master` on a push to `master`, `new`, `new-*`, `1[3-9]`, `2[0-9]` or `3[0-9]`, every hour at minute 17 and on a manual start with the input `build`. Its rules give branch `new-NN` (NN from 30 to 39) the suffix `-ncNN` and the alias `-NN`, the name before `nc`, `new` none, a legacy branch `NN` the suffix `-NN`, `master` none, and every published version the prefix `v`. With version 1.1.27 of `package.json`, branch `new-35` publishes `nginx-nc35`, `nginx-nc35-<YYYYMMDD>`, `nginx-nc35-v1.1.27` and `nginx-nc35-v1.1.27-<YYYYMMDD>`, the same image as `nginx-35` with the same date and version, and so on for `php-fpm`, `notify-push`, `signaling`, `janus`, `coturn` and `appapi-harp`; branch `new` publishes the same without `-nc35`. Builds include the `appapi` profile (`compose-profiles: appapi`) so the optional image is published as well, for both architectures. The images are tested in eight test jobs per architecture (`test-jobs`), each one range of the runner through `tests/ci-test-job.sh`, on the images the job build pushed, and are published only after every test job succeeded. `scripts/sync-example-images.py` updates the image references of the examples from the same project version and branch. After a green deploy of a push to `new` the job `versions` runs `create-branches.sh` with the pushed commit, which writes `new-33` to `new-35` with their `SOURCE_FILE` and the date in `rebuilt`, pushes them, and the workflow builds each of them with `build=true`. The [legacy image](#legacy-image) is web server, PHP and the platform in one container, built from `master` and the branches `13` to `35` on `mwaeckerlin/ubuntu-base`, `jammy` up to 30 and `noble` from 31, for amd64 and arm64.
 
 ### 7.2 Compose Stack
 
@@ -531,7 +531,7 @@ The build appends its own CA to `resources/codesigning/root.crt` after the CA of
 | `custom.config.php` read at every request | Values written once into `config.php` | Variables take effect without an installation step, and saved values stay. |
 | Own CA beside the CA of the release | Integrity check switched off | The admin overview stays clean and a changed file is still found. |
 | [Version branches](#version-branch) generated from `new` | Branches maintained by hand | Every major version carries the same change and the same version. |
-| Major versions 30 to 32 on `mwaeckerlin/php-fpm:8.3` and `:8.4` | Branches `new-30` to `new-32` frozen | They refuse PHP 8.5; the security releases of PHP 8.3 and 8.4 reach them with every rebuild. |
+| Only the current major version and its two predecessors are built, `new-33` to `new-35` | Every line from 30 on built on every push | The pipelines of `new-30` to `new-32` failed in many test jobs on 1.1.57, the HaRP profile requires Nextcloud 32 or later, and their runs held runners the supported lines need. Their last published images stay on Docker Hub. |
 | `MAX_REQUEST_WORKERS` 100 | No limit on PHP processes | Every process holds one [database](#database) connection, and the default limit of the [database](#database) is 151. |
 
 ## 10. Quality Requirements
