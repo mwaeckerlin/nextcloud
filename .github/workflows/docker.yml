@@ -53,6 +53,10 @@ jobs:
       pre-build: test ! -f scripts/php-image.py || python3 scripts/php-image.py >> "$GITHUB_ENV"
       # appapi-harp has the profile appapi; with it, the shared workflow builds, tests and joins it like the other images
       compose-profiles: appapi
+      # a test fixture copies what its browser worker saved, such as the screenshot and the parent markup of a Talk
+      # call button that takes no click, to .test-results/<fixture>/artifacts/; a failed test job uploads them as an
+      # artifact of the run
+      test-evidence: .test-results/**/artifacts/
       # Each command runs one range of the runner in a test job of its own per architecture, on the images the job
       # build pushed; the runner adds the prerequisites of a range. tests/build-contract.py checks that the ranges
       # cover every test once and in order.

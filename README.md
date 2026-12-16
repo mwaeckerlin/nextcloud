@@ -18,7 +18,7 @@ The HTTP and PHP-FPM images provide:
 
 Each image keeps the part its server reads: `nginx` the files a browser requests, `php-fpm` the PHP code with empty JavaScript and CSS files. Both retain `apps/settings/js/map-test.js.map` for the administration setup check and omit the other source maps. Image sizes depend on the selected Nextcloud release and base images.
 
-All features are listed in [FEATURES.md](FEATURES.md), all tests in [TESTS.md](TESTS.md), the architecture is described in [ARCHITECTURE.md](ARCHITECTURE.md); `npm run build:doc` renders its diagrams with PlantUML.
+All features are listed in [FEATURES.md](FEATURES.md), all tests in [TESTS.md](TESTS.md), open and fixed defects in [BUGS.md](BUGS.md), the architecture is described in [ARCHITECTURE.md](ARCHITECTURE.md); `npm run build:doc` renders its diagrams with PlantUML.
 
 Compared to the official [nextcloud] image, this package has:
  - Less attack surface.

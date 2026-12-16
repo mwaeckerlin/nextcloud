@@ -568,6 +568,82 @@ class MediaPageBoundary:
         self.screenshots.append(arguments)
 
 
+BUTTON_BOUNDARY = r'''
+const vm = require('node:vm')
+const front = { tagName: 'DIV', id: '', className: ' modal-mask  dark ', innerText: ' Unsupported browser ' }
+const button = { disabled: input.disabled, title: input.title, innerText: ' Start call ',
+  parentElement: { outerHTML: input.parent },
+  getAttribute: name => name === 'aria-label' ? 'Start call' : null,
+  getBoundingClientRect: () => ({ left: 10.4, top: 20, width: 100, height: 40 }),
+  contains: element => element === button }
+const points = []
+const sandbox = { document: { elementFromPoint: (x, y) => points.push([x, y]) && (input.covered ? front : button) } }
+const result = vm.runInNewContext('(' + input.source + ')', sandbox)(button)
+process.stdout.write(JSON.stringify({ result, points }))
+'''
+
+
+class CallButtonBoundary:
+    """The call button of Talk at the browser boundary: its click fails with the error Playwright raises, and its
+    state comes from the actual page script of the worker, run against a button and an element in front of it."""
+
+    def __init__(self, error, **state):
+        self.error = error
+        self.state = state
+        self.points = []
+
+    @property
+    def first(self):
+        return self
+
+    def wait_for(self, **arguments):
+        pass
+
+    def click(self):
+        raise self.error
+
+    def evaluate(self, source, *, timeout):
+        self.timeout = timeout
+        result = subprocess.run(['node'], input='const input = ' + json.dumps({'source': source, **self.state}) + '\n'
+                                + BUTTON_BOUNDARY, capture_output=True, text=True, timeout=10)
+        if result.returncode or result.stderr:
+            raise AssertionError('The button script failed at its browser boundary: ' + result.stderr)
+        measured = json.loads(result.stdout)
+        self.points.extend(measured['points'])
+        return measured['result']
+
+
+class CallPageBoundary:
+    def __init__(self, button, screenshot_error=None):
+        self.button = button
+        self.screenshot_error = screenshot_error
+        self.screenshots = []
+
+    def get_by_role(self, role, name):
+        return self.button
+
+    def screenshot(self, **arguments):
+        self.screenshots.append(arguments)
+        if self.screenshot_error:
+            raise self.screenshot_error
+        Path(arguments['path']).write_bytes(b'\x89PNG synthetic page')
+
+    def locator(self, selector):
+        return SimpleNamespace(all_inner_texts=lambda: [])
+
+
+# the error of Playwright for a visible, disabled call button, as its call log reports every retried attempt
+DISABLED_CLICK = ('Locator.click: Timeout 100ms exceeded.\nCall log:\n'
+                  '  - waiting for get_by_role("button", name=re.compile(r"^(Start|Join)( this)? call\\b")).first\n'
+                  '    - locator resolved to <button disabled title="Waiting">Start call</button>\n'
+                  '  - attempting click action\n'
+                  '    2 × waiting for element to be visible, enabled and stable\n'
+                  '      - element is not enabled\n'
+                  '    - retrying click action\n'
+                  '    2 × waiting for element to be visible, enabled and stable\n'
+                  '      - element is not enabled\n')
+
+
 class MediaContextBoundary:
     def __init__(self, page):
         self.page = page
@@ -684,6 +760,65 @@ class MediaVideo(unittest.TestCase):
         worker, _ = self.worker(MediaPageBoundary(rtc_reports(candidate='host')))
         with self.assertRaises(TimeoutError):
             worker.audible(worker.context().new_page(), relay=True)
+
+    def test_a_call_button_that_takes_no_click_names_its_state_its_cover_and_every_measured_attempt(self):
+        button = CallButtonBoundary(TimeoutError(DISABLED_CLICK), disabled=True, title='Waiting for the signaling',
+                                    covered=False, parent='<div class="call-button"><button disabled>Start call</button></div>')
+        page = CallPageBoundary(button)
+        worker, _ = self.worker(page)
+        with self.assertRaises(RuntimeError) as raised:
+            worker.join(page, 'talk-participant-1')
+        message = str(raised.exception)
+        self.assertIn('The call button could not be clicked; messages on the page: none; '
+                      'Locator.click: Timeout 100ms exceeded.', message)
+        self.assertIn('"disabled": true', message)
+        self.assertIn('"title": "Waiting for the signaling"', message)
+        self.assertIn('"label": "Start call"', message)
+        self.assertIn('"coveredBy": null', message)
+        self.assertIn('locator resolved to <button disabled title="Waiting">Start call</button>', message)
+        # the call log repeats each attempt; the failure names each measured line once
+        self.assertEqual(message.count('element is not enabled'), 1)
+        self.assertEqual(button.points, [[60.4, 40]])
+        self.assertNotIn('parentHtml', message)
+
+    def test_a_call_button_that_takes_no_click_leaves_a_bounded_screenshot_and_the_parent_markup(self):
+        parent = '<div class="call-button"><button disabled title="Waiting">Start call</button></div>'
+        button = CallButtonBoundary(TimeoutError(DISABLED_CLICK), disabled=True, title='Waiting', covered=False,
+                                    parent=parent)
+        page = CallPageBoundary(button)
+        worker, _ = self.worker(page)
+        with self.assertRaises(RuntimeError) as raised:
+            worker.join(page, 'talk-participant-1')
+        message = str(raised.exception)
+        # each capture is bounded, so the evidence cannot hold the failure for the whole journey deadline
+        self.assertEqual(button.timeout, self.module.CAPTURE_TIMEOUT_MS)
+        self.assertLessEqual(self.module.CAPTURE_TIMEOUT_MS, 5000)
+        self.assertEqual(page.screenshots, [{'path': str(self.directory / 'talk-participant-1-call-button.png'),
+                                             'full_page': True, 'timeout': self.module.CAPTURE_TIMEOUT_MS}])
+        self.assertEqual((self.directory / 'talk-participant-1-call-button.png').read_bytes(), b'\x89PNG synthetic page')
+        self.assertEqual((self.directory / 'talk-participant-1-call-button-parent.html').read_text(), parent)
+        self.assertIn('the parent element: ' + parent, message)
+        self.assertIn('evidence in the output directory: talk-participant-1-call-button-parent.html, '
+                      'talk-participant-1-call-button.png', message)
+
+        # a page too slow for its screenshot still fails with the markup and names the missing screenshot
+        long_parent = '<div class="call-button">' + 'x' * 5000 + '</div>'
+        button = CallButtonBoundary(TimeoutError(DISABLED_CLICK.replace('element is not enabled',
+                                                                         '<div class="modal-mask"> intercepts pointer events')),
+                                    disabled=False, title='', covered=True, parent=long_parent)
+        page = CallPageBoundary(button, screenshot_error=TimeoutError('Page.screenshot: Timeout 3000ms exceeded.\nCall log:'))
+        worker, _ = self.worker(page)
+        with self.assertRaises(RuntimeError) as raised:
+            worker.join(page, 'talk-relay-participant-2')
+        message = str(raised.exception)
+        self.assertIn('"disabled": false', message)
+        self.assertIn('"coveredBy": "div.modal-mask.dark Unsupported browser"', message)
+        self.assertIn('<div class="modal-mask"> intercepts pointer events', message)
+        self.assertEqual(len(page.screenshots), 1)
+        self.assertIn('no screenshot: Page.screenshot: Timeout 3000ms exceeded.', message)
+        self.assertEqual((self.directory / 'talk-relay-participant-2-call-button-parent.html').read_text(), long_parent)
+        self.assertIn('the parent element: ' + long_parent[:self.module.PARENT_EXCERPT] + ';', message)
+        self.assertNotIn(long_parent[:self.module.PARENT_EXCERPT + 1], message)
 
     def test_actual_janus_poll_reads_a_completed_observation_after_a_pause(self):
         result = rtc_boundary('until', self.janus_source, paused=True, timeout=100, value={'ready': True})

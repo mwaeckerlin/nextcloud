@@ -162,6 +162,27 @@ PEER_STATES = """async () => {
 }"""
 
 
+# the state of a button that took no click: whether it is disabled, its title and label, the element in front of its
+# centre, which takes a click in its place, and the markup of its parent element
+BUTTON_STATE = """button => {
+  const box = button.getBoundingClientRect()
+  const front = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+  const name = element => element.tagName.toLowerCase() + (element.id ? '#' + element.id : '')
+    + (typeof element.className === 'string' && element.className.trim()
+      ? '.' + element.className.trim().split(/\\s+/).join('.') : '')
+  return { disabled: button.disabled, ariaDisabled: button.getAttribute('aria-disabled'), title: button.title,
+    label: button.getAttribute('aria-label') || button.innerText.trim(),
+    box: [box.left, box.top, box.width, box.height].map(Math.round),
+    coveredBy: front && !button.contains(front) ? name(front) + ' ' + (front.innerText || '').trim().slice(0, 200) : null,
+    parentHtml: button.parentElement ? button.parentElement.outerHTML : null }
+}"""
+
+# each capture of a failed click waits at most this long, so the evidence adds a few seconds to the failure at most
+CAPTURE_TIMEOUT_MS = 3000
+# the part of the parent markup the failure message carries; the whole markup goes into its file
+PARENT_EXCERPT = 2000
+
+
 def ocs(context, method, url, form=None, absent_ok=False):
     response = context.fetch(url, method=method, form=form,
                              headers={'OCS-APIRequest': 'true', 'Accept': 'application/json'})
@@ -253,16 +274,45 @@ class BrowserWorker:
                 page.reload(wait_until='domcontentloaded')
                 wizard.wait_for(state='hidden', timeout=self.fixture['timeout_ms'])
 
-    def join(self, page):
+    def unclickable(self, page, button, error, name):
+        """Why a visible button took no click: the messages of Talk, the state and title of the button, the element
+        that covers its centre, what Playwright measured on each attempt, which its call log holds below the first
+        line of the error, and the screenshot of the page and the markup of the button's parent element as files of
+        the output directory, `<name>-call-button.png` and `<name>-call-button-parent.html`."""
+        messages = ' | '.join(page.locator('.toastify').all_inner_texts())
+        files = []
+        parent = None
+        try:
+            # bounded, since the page default is the whole deadline of the journey
+            state = button.evaluate(BUTTON_STATE, timeout=CAPTURE_TIMEOUT_MS)
+            parent = state.pop('parentHtml', None)
+            state = json.dumps(state)
+        except Exception as problem:
+            state = 'unreadable: ' + str(problem).splitlines()[0]
+        if parent is not None:
+            (self.fixture['output_directory'] / (name + '-call-button-parent.html')).write_text(parent, encoding='utf-8')
+            files.append(name + '-call-button-parent.html')
+        try:
+            page.screenshot(path=str(self.fixture['output_directory'] / (name + '-call-button.png')), full_page=True,
+                            timeout=CAPTURE_TIMEOUT_MS)
+            files.append(name + '-call-button.png')
+        except Exception as problem:
+            files.append('no screenshot: ' + str(problem).splitlines()[0])
+        lines = [line.strip().lstrip('- ').strip() for line in str(error).splitlines()] or [type(error).__name__]
+        attempts = list(dict.fromkeys(line for line in lines[1:] if line and line != 'Call log:'))
+        return ('messages on the page: ' + (messages or 'none') + '; ' + lines[0] + ' the button: ' + state
+                + '; what Playwright measured: ' + (' / '.join(attempts)[-1500:] or 'nothing')
+                + '; the parent element: ' + (parent[:PARENT_EXCERPT] if parent is not None else 'unreadable')
+                + '; evidence in the output directory: ' + ', '.join(files))
+
+    def join(self, page, name):
         initial = page.get_by_role('button', name=re.compile(r'^(Start|Join)( this)? call\b')).first
         initial.wait_for(state='visible', timeout=self.fixture['timeout_ms'])
         try:
             initial.click()
         except Exception as error:
-            # an error message of Talk covers the button: name it in the failure
-            messages = ' | '.join(page.locator('.toastify').all_inner_texts())
-            raise RuntimeError('The call button could not be clicked; messages on the page: '
-                               + (messages or 'none') + '; ' + str(error).splitlines()[0]) from error
+            raise RuntimeError('The call button could not be clicked; '
+                               + self.unclickable(page, initial, error, name)) from error
         page.wait_for_function("""() => [...document.querySelectorAll('.media-settings, button')].some(element =>
             element.getClientRects().length && (element.matches('.media-settings')
               || /^(Leave|End) call\\b/.test(element.getAttribute('aria-label') || element.innerText.trim())))""",
@@ -390,8 +440,8 @@ class BrowserWorker:
                 page.on('websocket', observe)
                 self.login(page, username, password)
                 page.goto(base + '/index.php/call/' + room, wait_until='domcontentloaded')
-            for page in pages:
-                self.join(page)
+            for index, page in enumerate(pages):
+                self.join(page, f'{variant}-participant-{index + 1}')
             for index, page in enumerate(pages):
                 try:
                     measured = self.audible(page, relay=relay)
