@@ -1,5 +1,11 @@
 # Changelog
 
+- 2026-12-16 **1.1.61**
+    - The image switches the login method of its MySQL account itself. Set the root password of MySQL as `MYSQL_ROOT_PASSWORD` on `nextcloud-php-fpm` for one start: the start switches the account of Nextcloud, and the root account it logged in with, from `mysql_native_password` to `caching_sha2_password`, each with its unchanged password, before Nextcloud starts. The log names every switched account, says that `MYSQL_ROOT_PASSWORD` can be removed again, and, while MySQL 8.4 or later runs with `--mysql-native-password=ON`, when that option can be removed before MySQL 9. Other root accounts on the old method get the statement that switches them. MariaDB stays unchanged. The README section «Login method of the database account» gives the steps.
+    - On MySQL 8.4 or later without `--mysql-native-password=ON`, a start whose account still uses `mysql_native_password` ends at once with exit code 1 and names the cause and the remedy. With `MYSQL_ROOT_PASSWORD` the start switches such an account only where the password in `config.php` is the password of the account. Until now it waited `WAIT_SECONDS_FOR_MYSQL`, 300 seconds by default, and then failed without naming the cause.
+    - The warning about the old login method appears during the start, before Nextcloud starts, and names `MYSQL_ROOT_PASSWORD` beside the `ALTER USER`.
+    - The pipeline runs the tests in nine test jobs per architecture; the new job runs the seven cases of the login method against MySQL 8.4 and MariaDB.
+
 - 2026-12-15 **1.1.60**
     - The hourly check no longer builds `new-30` to `new-32`. It builds every branch a rule of `branch-tags` names, and the rule for `new-NN` still named 30 to 39, so after 1.1.59 the hourly check started the three old branches again and their failing runs held runners. The rule now names 33 to 39, and the branch test derives the built and the unbuilt lines from `create-branches.sh`, so the two cannot drift apart.
 

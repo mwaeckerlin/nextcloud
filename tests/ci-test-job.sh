@@ -40,6 +40,7 @@ start nats docker pull nats
 start axllent/mailpit docker pull axllent/mailpit
 start mwaeckerlin/redis docker pull mwaeckerlin/redis
 start mwaeckerlin/smtp-relay docker pull mwaeckerlin/smtp-relay
+start mwaeckerlin/allow-write-access docker pull mwaeckerlin/allow-write-access
 # the guest of the AppAPI runtime test emulates x86_64 on every runner and receives this image from the host
 start ghcr.io/nextcloud/test-deploy:release docker pull --platform linux/amd64 ghcr.io/nextcloud/test-deploy:release
 start test:runtime:prepare npm run test:runtime:prepare -- --journal .test-results/ci.json

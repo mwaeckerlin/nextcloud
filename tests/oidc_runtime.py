@@ -99,6 +99,9 @@ def local_image(image):
 
 
 class OidcFixture:
+    creator_prefix = 'local-oidc-'
+    credential_names = CREDENTIALS
+
     def __init__(self, options):
         self.root = options.product_root.resolve() if options.product_root else ROOT
         if not any(self.root.is_relative_to(base) for base in (ROOT, Path(tempfile.gettempdir()) / ('claude-' + str(os.getuid())))):
@@ -129,9 +132,9 @@ class OidcFixture:
             return self.queue_owner
         creator = self.state.get('local_creator')
         if creator is None:
-            creator = {'id': 'local-oidc-' + uuid.uuid4().hex, 'uid': os.getuid()}
+            creator = {'id': self.creator_prefix + uuid.uuid4().hex, 'uid': os.getuid()}
             self.state['local_creator'] = creator
-        if creator.get('uid') != os.getuid() or not re.fullmatch(r'local-oidc-[a-f0-9]{32}', creator.get('id', '')):
+        if creator.get('uid') != os.getuid() or not re.fullmatch(re.escape(self.creator_prefix) + r'[a-f0-9]{32}', creator.get('id', '')):
             raise ValueError('The retained local test creator does not identify this user')
         return creator['id']
 
@@ -141,7 +144,7 @@ class OidcFixture:
     @property
     def credentials(self):
         stored = self.state.setdefault('credentials', {})
-        for name in CREDENTIALS:
+        for name in self.credential_names:
             stored.setdefault(name, secrets.token_hex(24))
         return stored
 

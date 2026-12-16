@@ -345,6 +345,20 @@ def cleanup(options):
             verify_absent(project)
             return outcome
         attempt('oidc', oidc)
+    db_auth_state = checked(ROOT / '.test-results' / ('db-auth-fixture-' + suffix) / 'state.json')
+    if db_auth_state.is_file():
+        def db_auth():
+            record = read_record(db_auth_state)
+            owner = fixture_owner(record, queue_owner, 'local-dbauth-')
+            project = 'nextcloud-dbauth-' + suffix
+            if record.get('project') != project:
+                raise ValueError('The login method state identifies another journal')
+            verify_project(project, owner)
+            import db_auth_runtime
+            outcome = db_auth_runtime.cleanup(options)
+            verify_absent(project)
+            return outcome
+        attempt('db-auth', db_auth)
     if harp_state.is_file():
         def harp():
             record = read_record(harp_state)

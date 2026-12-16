@@ -62,6 +62,7 @@ jobs:
           "npm run test:ci -- --from oidc.contract.start-step --to oidc.second-login-reuses-user",
           "npm run test:ci -- --from oidc.local-login-beside-oidc --to oidc.plain-http-login",
           "npm run test:ci -- --from oidc.wrong-client-secret --to oidc.restart-applies-changed-settings",
+          "npm run test:ci -- --from db-auth.startup --to db-auth.mariadb-untouched",
           "npm run test:ci -- --from e2e.bring-the-stack-up --to e2e.a-noisy-occ-an-app-that-writes-88-kb-to-stderr-on-every-occ-call-as-a",
           "npm run test:ci -- --from e2e.a-database-that-comes-up-only-after-php-fpm-and-holds-an-older-version --to e2e.administration-settings-overview-every-setup-check-through-the-route",
           "npm run test:ci -- --from talk.media.startup --to talk.turn.authentication",

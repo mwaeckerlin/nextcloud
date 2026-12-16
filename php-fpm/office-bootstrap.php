@@ -128,15 +128,48 @@ function isInstalled(): bool
     return strpos($stdout, 'installed: true') !== false;
 }
 
+// the exit codes of db-auth.php: the database refused the login for a reason a
+// retry can change, or because of the login method of the account
+const DB_AUTH_RETRY = 75;
+const DB_AUTH_REFUSED = 78;
+
+// The login method of the database account (db-auth.php), which alone gets
+// MYSQL_ROOT_PASSWORD; returns its exit code.
+function checkDatabaseLogin(): int
+{
+    global $databaseRootPassword;
+    $environment = getenv();
+    if ($databaseRootPassword !== '') {
+        $environment['MYSQL_ROOT_PASSWORD'] = $databaseRootPassword;
+    }
+    $proc = proc_open(['/usr/bin/php', '/usr/local/bin/db-auth.php'], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes, null, $environment);
+    if (!is_resource($proc)) {
+        logMessage('Failed to check the login method of the database account');
+        return 0;
+    }
+    return waitForProcess($proc);
+}
+
 // Asks `occ status` until it answers, for at most WAIT_SECONDS_FOR_MYSQL: an
 // installed Nextcloud cannot answer before its database does, and deciding
-// between install and upgrade on that failure skipped the upgrade. Returns
-// true or false once occ answers, null when the database never did.
+// between install and upgrade on that failure skipped the upgrade. Before the
+// first occ call that reaches the database, db-auth.php checks the login method
+// of its account; where MySQL refuses that method, the start ends at once.
+// Returns true or false once occ answers, null when the database never did.
 function waitForStatus(): ?bool
 {
     $waitSeconds = (int) envOrDefault('WAIT_SECONDS_FOR_MYSQL', '300');
     $started = time();
+    $loginChecked = false;
     while (true) {
+        if (!$loginChecked) {
+            $check = checkDatabaseLogin();
+            if ($check === DB_AUTH_REFUSED) {
+                logMessage('The start ends with exit code 1: MySQL refuses the login method of the database account, see nextcloud-db-auth: error');
+                exit(1);
+            }
+            $loginChecked = $check !== DB_AUTH_RETRY;
+        }
         [, $stdout, $stderr] = runOcc(['status', '--no-ansi', '--no-warnings']);
         if (strpos($stdout, 'installed: true') !== false) {
             return true;
@@ -718,6 +751,11 @@ function applyOidcInsecureHttp(string $value): void
 
 // Nextcloud's log file on to the container log, kept below LOG_MAX_SIZE; it
 // starts first, so the log of the installation and the upgrade arrives too.
+// The root password of the database serves only db-auth.php, so no other child
+// process of the start, this one, php-fpm and the background jobs included,
+// inherits it.
+$databaseRootPassword = (string) getenv('MYSQL_ROOT_PASSWORD');
+putenv('MYSQL_ROOT_PASSWORD');
 $logFollow = proc_open(['/usr/bin/php', '/usr/local/bin/log-follow.php'], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $logFollowPipes);
 if (!is_resource($logFollow)) {
     logMessage('Failed to pass nextcloud.log on to the container log');

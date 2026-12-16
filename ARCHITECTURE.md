@@ -234,7 +234,8 @@ php --> smtp : SMTP
 | `cron.php` | The background jobs of 6.3. |
 | `log-follow.php` | Passes `/app/data/nextcloud.log` on to the container log and empties it at `LOG_MAX_SIZE`. |
 | `health.php` | The health check of 6.4, a FastCGI request through `fastcgi.php` of the base image. |
-| `row-format.php`, `db-auth.php`, `setup-checks.php` | Rebuild tables in `ROW_FORMAT=COMPACT` online, warn about the login method `mysql_native_password`, run the setup checks with their repairs and log what remains. |
+| `db-auth.php` | The login method of the account of the platform in 6.1: warns while it is `mysql_native_password`, switches it with `MYSQL_ROOT_PASSWORD`, and ends the start where the [database](#database) refuses the method. |
+| `row-format.php`, `setup-checks.php` | Rebuild tables in `ROW_FORMAT=COMPACT` online, run the setup checks with their repairs and log what remains. |
 | `talk-signaling.php`, `theming-appdata.php` | Register the [signaling server](#signaling-server) and [TURN server](#turn-server); create `appdata/theming/global`. |
 | `zz-nextcloud.conf` | `pm.max_children = ${MAX_REQUEST_WORKERS}` for the pool `[www]`. |
 
@@ -333,6 +334,7 @@ nginx <-- remoteapp : public HTTPS\nNextcloud API
 @startuml nextcloud-start
 participant "office-bootstrap.php" as boot
 participant "log-follow.php" as log
+participant "db-auth.php" as auth
 participant "occ" as occ
 participant "talk-signaling.php" as talk
 database "[[#database Database]]" as db
@@ -341,6 +343,13 @@ participant "php-fpm" as fpm
 boot -> log : start
 boot -> boot : autoconfig.php, custom_apps seed,\ncustom.config.php into the config volume
 loop up to WAIT_SECONDS_FOR_MYSQL
+  opt until the account of the platform reached the database
+    boot -> auth : login method, MYSQL_ROOT_PASSWORD
+    auth -> db : login; with MYSQL_ROOT_PASSWORD as root:\nALTER USER … caching_sha2_password
+    alt login refused: mysql_native_password not loaded
+      boot -> boot : exit 1
+    end
+  end
   boot -> occ : status
   occ -> db : connect
 end
@@ -404,7 +413,7 @@ end
 
 ### 6.3 Background Jobs
 
-`cron.php` runs `/app/cron.php` at once, which switches the platform to cron mode, then once per start `db-auth.php`, `occ db:add-missing-indices`, `row-format.php` and `setup-checks.php`. After that it runs `/app/cron.php` every 15 minutes and `occ files:scan --all` once a day.
+`cron.php` runs `/app/cron.php` at once, which switches the platform to cron mode, then once per start `occ db:add-missing-indices`, `row-format.php` and `setup-checks.php`. After that it runs `/app/cron.php` every 15 minutes and `occ files:scan --all` once a day.
 
 The bootstrap reaps only background `proc_open` resources registered in `$bootstrapBackgroundProcesses`; a derived entry point may register its own resources before including the bootstrap. Synchronous commands retain their exit codes and complete output, and unregistered children remain under their caller's control.
 
@@ -440,7 +449,7 @@ legacy --> reg : latest, NN
 
 </details>
 
-`.github/workflows/docker.yml` stands on every live branch and calls the shared workflow `mwaeckerlin/scratch/.github/workflows/docker-image.yml@master` on a push to `master`, `new`, `new-*`, `1[3-9]`, `2[0-9]` or `3[0-9]`, every hour at minute 17 and on a manual start with the input `build`. Its rules give branch `new-NN` (NN from 33 to 39) the suffix `-ncNN` and the alias `-NN`, the name before `nc`, `new` none, a legacy branch `NN` the suffix `-NN`, `master` none, and every published version the prefix `v`. With version 1.1.27 of `package.json`, branch `new-35` publishes `nginx-nc35`, `nginx-nc35-<YYYYMMDD>`, `nginx-nc35-v1.1.27` and `nginx-nc35-v1.1.27-<YYYYMMDD>`, the same image as `nginx-35` with the same date and version, and so on for `php-fpm`, `notify-push`, `signaling`, `janus`, `coturn` and `appapi-harp`; branch `new` publishes the same without `-nc35`. Builds include the `appapi` profile (`compose-profiles: appapi`) so the optional image is published as well, for both architectures. The images are tested in eight test jobs per architecture (`test-jobs`), each one range of the runner through `tests/ci-test-job.sh`, on the images the job build pushed, and are published only after every test job succeeded. `scripts/sync-example-images.py` updates the image references of the examples from the same project version and branch. After a green deploy of a push to `new` the job `versions` runs `create-branches.sh` with the pushed commit, which writes `new-33` to `new-35` with their `SOURCE_FILE` and the date in `rebuilt`, pushes them, and the workflow builds each of them with `build=true`. The [legacy image](#legacy-image) is web server, PHP and the platform in one container, built from `master` and the branches `13` to `35` on `mwaeckerlin/ubuntu-base`, `jammy` up to 30 and `noble` from 31, for amd64 and arm64.
+`.github/workflows/docker.yml` stands on every live branch and calls the shared workflow `mwaeckerlin/scratch/.github/workflows/docker-image.yml@master` on a push to `master`, `new`, `new-*`, `1[3-9]`, `2[0-9]` or `3[0-9]`, every hour at minute 17 and on a manual start with the input `build`. Its rules give branch `new-NN` (NN from 33 to 39) the suffix `-ncNN` and the alias `-NN`, the name before `nc`, `new` none, a legacy branch `NN` the suffix `-NN`, `master` none, and every published version the prefix `v`. With version 1.1.27 of `package.json`, branch `new-35` publishes `nginx-nc35`, `nginx-nc35-<YYYYMMDD>`, `nginx-nc35-v1.1.27` and `nginx-nc35-v1.1.27-<YYYYMMDD>`, the same image as `nginx-35` with the same date and version, and so on for `php-fpm`, `notify-push`, `signaling`, `janus`, `coturn` and `appapi-harp`; branch `new` publishes the same without `-nc35`. Builds include the `appapi` profile (`compose-profiles: appapi`) so the optional image is published as well, for both architectures. The images are tested in nine test jobs per architecture (`test-jobs`), each one range of the runner through `tests/ci-test-job.sh`, on the images the job build pushed, and are published only after every test job succeeded. `scripts/sync-example-images.py` updates the image references of the examples from the same project version and branch. After a green deploy of a push to `new` the job `versions` runs `create-branches.sh` with the pushed commit, which writes `new-33` to `new-35` with their `SOURCE_FILE` and the date in `rebuilt`, pushes them, and the workflow builds each of them with `build=true`. The [legacy image](#legacy-image) is web server, PHP and the platform in one container, built from `master` and the branches `13` to `35` on `mwaeckerlin/ubuntu-base`, `jammy` up to 30 and `noble` from 31, for amd64 and arm64.
 
 ### 7.2 Compose Stack
 
@@ -546,6 +555,7 @@ The build appends its own CA to `resources/codesigning/root.crt` after the CA of
 | The [database](#database) starts 60 seconds after `php-fpm`, with the version one step back. | `php-fpm` becomes healthy, logs an upgrade and carries the version of the image. | `tests/e2e/run-compose-e2e.sh`, F10 |
 | A file of an app is changed. | `occ integrity:check-app` fails with `INVALID_HASH`. | `tests/e2e/run-compose-e2e.sh`, F11 |
 | The setup checks are fetched as admin. | No error and no warning except the named ones outside the images. | `tests/e2e/run-compose-e2e.sh`, F13 |
+| The account of the platform uses `mysql_native_password` on a MySQL 8.4 without `--mysql-native-password=ON`. | Without `MYSQL_ROOT_PASSWORD` the start ends within 60 seconds with exit code 1, the cause and the remedy; with it the start switches the account and the platform works. | `tests/db_auth_runtime.py`, F19 |
 | A shell is started in a core, push, signaling or media image. | The start fails; optional `appapi-harp` retains its documented upstream shell runtime. | `tests/image-contract.sh`, F1 |
 | The rules of the workflow are applied to every branch. | `new-NN` publishes `-ncNN` and the alias `-NN` with `v`, `new-29`, `new-33-cve`, `12` and `33-cve` match no rule. | `tests/branch-rules.py`, F5, F6 |
 
@@ -556,7 +566,7 @@ The build appends its own CA to `resources/codesigning/root.crt` after the CA of
 | Risk | Consequence | State |
 | --- | --- | --- |
 | Trusted proxies by default are the private networks. | Behind a routing mesh or `docker-proxy` a client can claim another address and bypass the brute-force protection of the login. | The README names `TRUSTED_PROXIES` or a port in mode `host`. |
-| An account of the [database](#database) on `mysql_native_password` | Version 9 of that [database](#database) server removes the method, and the platform can no longer log in. | `db-auth.php` warns at every start; the administrator of the [database](#database) changes the method. |
+| An account of the [database](#database) on `mysql_native_password` | Version 9 of that [database](#database) server removes the method, and the platform can no longer log in. | `db-auth.php` warns at every start; with `MYSQL_ROOT_PASSWORD`, set for one deployment, the start switches the account of the platform and the root account of its login, and names every other root account with its `ALTER USER` for the administrator of the [database](#database). |
 | The latest release of the [signaling server](#signaling-server) lacks the feature `changed-users`. | The admin overview reports it. | Excluded in the test of the setup checks. |
 | The optional [deploy daemon](#deploy-daemon) is not enabled or registered. | The admin overview warns for `app_api`. | The README names the profile, registration and Test Deploy, or disabling `app_api` when [external apps](#external-apps) are unused. |
 | The current [database](#database) release precedes the platform's declared support. | The admin overview can warn about its version. | The stack follows `mariadb:latest`; existing data needs the release's supported upgrade path. |

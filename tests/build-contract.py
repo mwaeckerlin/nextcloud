@@ -268,7 +268,7 @@ class WorkflowPreparation(unittest.TestCase):
         # AppAPI runtime test loads into its x86_64 guest is pulled for amd64 on every runner
         pulls = [[image] for image in ('curlimages/curl:latest', 'python:latest', 'mariadb:latest', 'mysql:8.4',
                                        'collabora/code', 'nats', 'axllent/mailpit', 'mwaeckerlin/redis',
-                                       'mwaeckerlin/smtp-relay')]
+                                       'mwaeckerlin/smtp-relay', 'mwaeckerlin/allow-write-access')]
         pulls.append(['--platform', 'linux/amd64', 'ghcr.io/nextcloud/test-deploy:release'])
         self.assertEqual(sorted(pull[-1] for pull in pulls), sorted(regression.RUNTIME_COUNTERPARTS))
         expected = [['npm', 'run', 'build', '--', '--pulled'], *(['docker', 'pull', *pull] for pull in pulls),
