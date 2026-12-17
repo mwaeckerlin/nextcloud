@@ -28,7 +28,7 @@ LOADED_SOURCES[str(_MAIN_PATH.relative_to(ROOT))] = hashlib.sha256(_MAIN_BYTES).
 sys.modules.setdefault('regression', sys.modules[__name__])
 SUITES = ('integrity', 'branch', 'log-filter', 'backend-compose', 'appapi-compose',
           'example-tags', 'php-image', 'runner', 'build', 'ownership', 'runtime-refresh', 'polling', 'prepare-images',
-          'cleanup', 'appapi-binding', 'media-binding', 'office-worker', 'office-selectors', 'office-process', 'e2e-fixture', 'e2e-state', 'talk-settings', 'appapi-process', 'appapi-patch', 'image', 'appapi-runtime', 'oidc-contract', 'oidc', 'db-auth', 'e2e')
+          'cleanup', 'appapi-binding', 'media-binding', 'office-worker', 'office-selectors', 'office-process', 'e2e-fixture', 'e2e-state', 'talk-settings', 'appapi-process', 'appapi-patch', 'image', 'appapi-runtime', 'oidc-contract', 'oidc', 'db-auth', 'startup', 'e2e')
 MODULES = {'integrity': 'integrity-contract.py', 'branch': 'branch-rules.py', 'log-filter': 'e2e/known-log-errors.py',
            'backend-compose': 'backend-compose-contract.py',
            'appapi-compose': 'appapi-compose-contract.py',
@@ -46,7 +46,8 @@ MODULES = {'integrity': 'integrity-contract.py', 'branch': 'branch-rules.py', 'l
            'e2e-state': 'e2e_state_contract.py', 'appapi-process': 'appapi_process_contract.py',
            'appapi-patch': 'appapi_patch_contract.py',
            'talk-settings': 'talk-settings-contract.py', 'turn-transport': 'e2e/talk_transport.py',
-           'oidc': 'oidc_runtime.py', 'oidc-contract': 'oidc-contract.py', 'db-auth': 'db_auth_runtime.py'}
+           'oidc': 'oidc_runtime.py', 'oidc-contract': 'oidc-contract.py', 'db-auth': 'db_auth_runtime.py',
+           'startup': 'startup_runtime.py'}
 
 
 def digest(path):
@@ -258,7 +259,8 @@ ADMIN_FILTER_CASE = 'e2e-fixture.E2EConfiguration.test_admin_findings_accept_onl
 
 def inventory(names, options, supplied_module=None):
     cases = []
-    built_suites = {'talk-settings', 'appapi-patch', 'image', 'e2e', 'appapi-runtime', 'oidc-contract', 'oidc', 'db-auth'}
+    built_suites = {'talk-settings', 'appapi-patch', 'image', 'e2e', 'appapi-runtime', 'oidc-contract', 'oidc', 'db-auth',
+                    'startup'}
     if set(names).intersection(built_suites | {'appapi-process', 'e2e-fixture'}):
         cases.append(command_case('build.current-images',
             [sys.executable, str(ROOT / 'scripts/build-images.py'), '--check'],
@@ -363,7 +365,7 @@ def runtime_identity(names, options):
     for executable in ('bash', 'docker'):
         resolved = shutil.which(executable)
         result[executable] = {'path': resolved, 'sha256': digest(Path(resolved).resolve()) if resolved else None}
-    if set(names).intersection(('talk-settings', 'appapi-process', 'appapi-patch', 'image', 'e2e', 'e2e-fixture', 'turn-transport', 'janus-media', 'appapi-runtime', 'oidc', 'oidc-contract', 'db-auth', 'office-selectors', 'office-process')):
+    if set(names).intersection(('talk-settings', 'appapi-process', 'appapi-patch', 'image', 'e2e', 'e2e-fixture', 'turn-transport', 'janus-media', 'appapi-runtime', 'oidc', 'oidc-contract', 'db-auth', 'startup', 'office-selectors', 'office-process')):
         images = [os.environ.get('NEXTCLOUD_TEST_PHP_IMAGE', 'mwaeckerlin/nextcloud:php-fpm'),
                                    'mwaeckerlin/nextcloud:nginx', 'mwaeckerlin/nextcloud:notify-push',
                                    'mwaeckerlin/nextcloud:janus', 'mwaeckerlin/nextcloud:coturn',
@@ -409,6 +411,9 @@ def bind_runtime(cases, environment, options):
             selected, tools = [php], ['docker']
         elif case.id.startswith('db-auth.'):
             selected, tools = [php, 'mysql:8.4', 'mariadb:latest', 'mwaeckerlin/allow-write-access'], ['docker']
+        elif case.id.startswith('startup.'):
+            selected, tools = [php, 'mwaeckerlin/nextcloud:nginx', 'mariadb:latest', 'mwaeckerlin/redis', 'python:latest',
+                               'mwaeckerlin/allow-write-access'], ['docker']
         elif case.id == ADMIN_FILTER_CASE:
             selected, tools = [os.environ.get('NEXTCLOUD_TEST_PHP_IMAGE', 'mwaeckerlin/nextcloud:php-fpm')], ['docker']
         elif case.id.startswith('office-selectors.'):

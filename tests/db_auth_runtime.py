@@ -180,19 +180,7 @@ class DbAuthFixture(OidcFixture):
         self.wait_server('nextcloud-db', ['mysqladmin', '--protocol=tcp', '-h127.0.0.1', 'ping'])
         self.sql(f"CREATE USER 'nextcloud'@'%' IDENTIFIED WITH {NATIVE} BY '{self.credentials['database']}';"
                  " GRANT ALL ON nextcloud.* TO 'nextcloud'@'%';")
-        # access-fix keeps running after it changed the owner of every file below /app; it prints «done» once the
-        # recursive change has ended. 120 s: the volumes are new and nearly empty, so the change takes seconds.
-        deadline = time.monotonic() + 120
-        while True:
-            logs = subprocess.run(['docker', 'compose', '--project-directory', str(ROOT), '--project-name', self.project,
-                                   '-f', str(self.compose_file), 'logs', '--no-color', '--no-log-prefix', 'access-fix'],
-                                  cwd=ROOT, capture_output=True, text=True, timeout=60).stdout
-            if 'done' in logs.splitlines():
-                break
-            _, state = self.container('access-fix')
-            check(state.get('Status') != 'exited', 'access-fix ended without changing the owner:\n' + logs[-3000:])
-            check(time.monotonic() < deadline, 'access-fix did not change the owner within 120s:\n' + logs[-3000:])
-            time.sleep(2)
+        self.wait_access_fix()
         self.compose('start', 'nextcloud-php-fpm')
         self.wait('nextcloud-php-fpm', 900, 'Nextcloud')
         self.state['owner'] = self.owner

@@ -7,14 +7,15 @@ declare(strict_types=1);
 // container log, with what the check says. What needs the administrator
 // stands in the README under «Admin overview».
 
-// check class => the command that settles it
+// check class => the command that settles it; none of them may switch on
+// maintenance mode, because php-fpm serves meanwhile. The mimetype migrations
+// of `occ maintenance:repair --include-expensive` run in the start instead.
 const REPAIRS = [
     'OCA\Settings\SetupChecks\DatabaseHasMissingIndices' => ['/usr/bin/php', '/app/occ', 'db:add-missing-indices'],
     'OCA\Settings\SetupChecks\DatabaseHasMissingColumns' => ['/usr/bin/php', '/app/occ', 'db:add-missing-columns'],
     'OCA\Settings\SetupChecks\DatabaseHasMissingPrimaryKeys' => ['/usr/bin/php', '/app/occ', 'db:add-missing-primary-keys'],
     'OCA\Settings\SetupChecks\DatabasePendingBigIntConversions' => ['/usr/bin/php', '/app/occ', 'db:convert-filecache-bigint'],
     'OCA\Settings\SetupChecks\MysqlRowFormat' => ['/usr/bin/php', '/usr/local/bin/row-format.php'],
-    'OCA\Settings\SetupChecks\MimeTypeMigrationAvailable' => ['/usr/bin/php', '/app/occ', 'maintenance:repair', '--include-expensive'],
     'OCA\DAV\SetupChecks\NeedsSystemAddressBookSync' => ['/usr/bin/php', '/app/occ', 'dav:sync-system-addressbook'],
 ];
 

@@ -371,6 +371,21 @@ class OidcFixture:
             time.sleep(3)
         raise AssertionError(description + ' was not healthy in ' + str(seconds) + 's:\n' + self.logs(service, 60))
 
+    def wait_access_fix(self):
+        """access-fix keeps running after it changed the owner of every file below /app; it prints «done» once the
+        recursive change has ended. 120 s: the volumes are new and nearly empty, so the change takes seconds."""
+        deadline = time.monotonic() + 120
+        while True:
+            logs = subprocess.run(['docker', 'compose', '--project-directory', str(ROOT), '--project-name', self.project,
+                                   '-f', str(self.compose_file), 'logs', '--no-color', '--no-log-prefix', 'access-fix'],
+                                  cwd=ROOT, capture_output=True, text=True, timeout=60).stdout
+            if 'done' in logs.splitlines():
+                return
+            _, state = self.container('access-fix')
+            check(state.get('Status') != 'exited', 'access-fix ended without changing the owner:\n' + logs[-3000:])
+            check(time.monotonic() < deadline, 'access-fix did not change the owner within 120s:\n' + logs[-3000:])
+            time.sleep(2)
+
     def logs(self, service, lines):
         result = subprocess.run(['docker', 'compose', '--project-directory', str(ROOT), '--project-name', self.project,
                                  '-f', str(self.compose_file), 'logs', '--no-color', '--tail', str(lines), service],

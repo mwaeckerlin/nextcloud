@@ -76,6 +76,7 @@ COPY --chmod=644 row-format.php /usr/local/bin/row-format.php
 COPY --chmod=644 db-auth.php /usr/local/bin/db-auth.php
 COPY --chmod=644 log-follow.php /usr/local/bin/log-follow.php
 COPY --chmod=644 setup-checks.php /usr/local/bin/setup-checks.php
+COPY --chmod=644 mimetype-migrations.php /usr/local/bin/mimetype-migrations.php
 COPY --chmod=644 talk-signaling.php /usr/local/bin/talk-signaling.php
 COPY --chmod=644 theming-appdata.php /usr/local/bin/theming-appdata.php
 # replaces the ping check of mwaeckerlin/php-fpm and uses its FastCGI client

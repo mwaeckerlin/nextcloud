@@ -396,6 +396,30 @@ function removeTree(string $path): void
     unlink($path);
 }
 
+// MIGRATIONS_AVAILABLE of mimetype-migrations.php: the setup check «Mimetype
+// migrations available» warns
+const MIMETYPE_MIGRATIONS_AVAILABLE = 3;
+
+// The setup check «Mimetype migrations available» asks for
+// `occ maintenance:repair --include-expensive`, which switches on maintenance
+// mode until it ends; here php-fpm does not serve yet. The repair runs only
+// while the check warns, because it takes long on a large installation.
+function migrateMimetypes(): void
+{
+    $proc = proc_open(['/usr/bin/php', '/usr/local/bin/mimetype-migrations.php'], [0 => STDIN, 1 => STDOUT, 2 => STDERR], $pipes);
+    if (!is_resource($proc)) {
+        logMessage('Failed to run the setup check for mimetype migrations');
+        return;
+    }
+    $code = waitForProcess($proc);
+    if ($code === MIMETYPE_MIGRATIONS_AVAILABLE) {
+        logMessage('Mimetype migrations are available');
+        logOcc('maintenance:repair --include-expensive', ['maintenance:repair', '--include-expensive']);
+    } elseif ($code !== 0) {
+        logMessage("setup check for mimetype migrations returned {$code}, repair skipped");
+    }
+}
+
 // On every start of an installed Nextcloud, as the legacy image does: leave
 // maintenance mode, upgrade, repair, complete the database, reinstall apps
 // that an update left nested in themselves.
@@ -408,6 +432,7 @@ function upgradeNextcloud(): void
         && logOcc('maintenance:repair --include-expensive', ['maintenance:repair', '--include-expensive']) !== 0) {
         logOcc('upgrade', ['upgrade']);
     }
+    migrateMimetypes();
     logOcc('db:add-missing-indices', ['db:add-missing-indices']);
     logOcc('db:add-missing-columns', ['db:add-missing-columns']);
     logOcc('db:convert-filecache-bigint', ['db:convert-filecache-bigint']);
@@ -767,7 +792,7 @@ ensureAutoconfig();
 seedCustomAppsIfEmpty();
 ensureRuntimeConfig();
 // The decision waits for the database; after an install the upgrade path
-// runs as well and has nothing to do on a fresh installation.
+// runs as well and runs the mimetype migrations while their setup check warns.
 if (waitForStatus() !== true) {
     installNextcloudIfNeeded();
 }

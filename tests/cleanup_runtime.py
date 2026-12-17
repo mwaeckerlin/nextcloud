@@ -359,6 +359,20 @@ def cleanup(options):
             verify_absent(project)
             return outcome
         attempt('db-auth', db_auth)
+    startup_state = checked(ROOT / '.test-results' / ('startup-fixture-' + suffix) / 'state.json')
+    if startup_state.is_file():
+        def startup():
+            record = read_record(startup_state)
+            owner = fixture_owner(record, queue_owner, 'local-startup-')
+            project = 'nextcloud-startup-' + suffix
+            if record.get('project') != project:
+                raise ValueError('The start state identifies another journal')
+            verify_project(project, owner)
+            import startup_runtime
+            outcome = startup_runtime.cleanup(options)
+            verify_absent(project)
+            return outcome
+        attempt('startup', startup)
     if harp_state.is_file():
         def harp():
             record = read_record(harp_state)

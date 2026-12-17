@@ -236,6 +236,7 @@ php --> smtp : SMTP
 | `health.php` | The health check of 6.4, a FastCGI request through `fastcgi.php` of the base image. |
 | `db-auth.php` | The login method of the account of the platform in 6.1: warns while it is `mysql_native_password`, switches it with `MYSQL_ROOT_PASSWORD`, and ends the start where the [database](#database) refuses the method. |
 | `row-format.php`, `setup-checks.php` | Rebuild tables in `ROW_FORMAT=COMPACT` online, run the setup checks with their repairs and log what remains. |
+| `mimetype-migrations.php` | Runs the setup check «Mimetype migrations available» in 6.1 through its class, without HTTP, and tells the start whether it warns. |
 | `talk-signaling.php`, `theming-appdata.php` | Register the [signaling server](#signaling-server) and [TURN server](#turn-server); create `appdata/theming/global`. |
 | `zz-nextcloud.conf` | `pm.max_children = ${MAX_REQUEST_WORKERS}` for the pool `[www]`. |
 
@@ -336,6 +337,7 @@ participant "office-bootstrap.php" as boot
 participant "log-follow.php" as log
 participant "db-auth.php" as auth
 participant "occ" as occ
+participant "mimetype-migrations.php" as mime
 participant "talk-signaling.php" as talk
 database "[[#database Database]]" as db
 participant "cron.php" as cron
@@ -356,7 +358,12 @@ end
 alt not installed
   boot -> occ : maintenance:install with the secrets
 end
-boot -> occ : maintenance:mode --off, upgrade, maintenance:repair,\ndb:add-missing-*, db:convert-*
+boot -> occ : maintenance:mode --off, upgrade, maintenance:repair
+boot -> mime : setup check «Mimetype migrations available»
+alt the check warns (exit code 3)
+  boot -> occ : maintenance:repair --include-expensive
+end
+boot -> occ : db:add-missing-*, db:convert-*
 boot -> occ : richdocuments, notify_push, spreed
 boot -> occ : user_oidc, user_oidc:provider with --clientsecret-file
 boot -> talk : signaling URL, TURN settings and secrets
@@ -368,7 +375,7 @@ boot -> fpm : php-fpm -F -R -O with the -d limits
 
 </details>
 
-Each step of `occ` is logged with `nextcloud-office-bootstrap:` when it begins, its output as it comes, and its exit code and duration when it ends. A repair that fails runs again with `--include-expensive`, and when that fails too, `upgrade` runs once more. An app in `custom_apps` that an update left nested in itself is removed and installed again. The [office](#office-server) step sets the timeout of the [app store](#app-store) to `APPSTORE_TIMEOUT` (default 600 seconds), installs and enables `richdocuments`, disables `onlyoffice` where it is enabled, and sets `wopi_url`, `wopi_callback_url`, `public_wopi_url` and `wopi_allowlist`, by default the private networks. With `NOTIFY_PUSH_HOST` the start installs `notify_push` and sets `<public URL>/push`; with `TALK_SIGNALING_HOST` it installs `spreed` and registers `<public URL>/standalone-signaling`; with `OIDC_DISCOVERY_URI` it installs `user_oidc`, registers or updates one provider from `OIDC_PROVIDER_ID`, `OIDC_CLIENT_ID`, the file `OIDC_CLIENT_SECRET_FILE`, `OIDC_UNIQUE_UID` and `OIDC_GROUPS`, sets `allow_multiple_user_backends` from `OIDC_ONLY`, and sets the lazy boolean `allow_insecure_http` from `OIDC_ALLOW_INSECURE_HTTP` where the installed `user_oidc` reads it. A configured `TURN_HOST` registers its public address, selected transport protocols and shared secret while retaining additional saved servers. `php-fpm` gets `upload_max_filesize` and `post_max_size` from `UPLOAD_MAX_FILESIZE`, `memory_limit` from `MEMORY_LIMIT`, `max_input_time` and `max_execution_time` from `MAX_INPUT_TIME`.
+Each step of `occ` is logged with `nextcloud-office-bootstrap:` when it begins, its output as it comes, and its exit code and duration when it ends. A repair that fails runs again with `--include-expensive`, and when that fails too, `upgrade` runs once more. While the setup check «Mimetype migrations available» warns, `maintenance:repair --include-expensive` runs as well; it switches on maintenance mode until it ends, so it runs here, before `php-fpm`, and none of the repairs of `setup-checks.php` beside `php-fpm` switches it on. An app in `custom_apps` that an update left nested in itself is removed and installed again. The [office](#office-server) step sets the timeout of the [app store](#app-store) to `APPSTORE_TIMEOUT` (default 600 seconds), installs and enables `richdocuments`, disables `onlyoffice` where it is enabled, and sets `wopi_url`, `wopi_callback_url`, `public_wopi_url` and `wopi_allowlist`, by default the private networks. With `NOTIFY_PUSH_HOST` the start installs `notify_push` and sets `<public URL>/push`; with `TALK_SIGNALING_HOST` it installs `spreed` and registers `<public URL>/standalone-signaling`; with `OIDC_DISCOVERY_URI` it installs `user_oidc`, registers or updates one provider from `OIDC_PROVIDER_ID`, `OIDC_CLIENT_ID`, the file `OIDC_CLIENT_SECRET_FILE`, `OIDC_UNIQUE_UID` and `OIDC_GROUPS`, sets `allow_multiple_user_backends` from `OIDC_ONLY`, and sets the lazy boolean `allow_insecure_http` from `OIDC_ALLOW_INSECURE_HTTP` where the installed `user_oidc` reads it. A configured `TURN_HOST` registers its public address, selected transport protocols and shared secret while retaining additional saved servers. `php-fpm` gets `upload_max_filesize` and `post_max_size` from `UPLOAD_MAX_FILESIZE`, `memory_limit` from `MEMORY_LIMIT`, `max_input_time` and `max_execution_time` from `MAX_INPUT_TIME`.
 
 ### 6.2 Request
 
