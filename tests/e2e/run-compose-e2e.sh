@@ -427,10 +427,21 @@ db() {
   docker compose exec -T nextcloud-db sh -c \
     'MYSQL_PWD=$(cat /run/secrets/nextcloud_db_password) mariadb -unextcloud nextcloud -N -e "$1"' sh "$1"
 }
+SETUP_CHECK_LINE='nextcloud-setup-check: (no errors and no warnings|[0-9]+ errors and warnings remain)'
+# Every start runs row-format.php and the setup checks once beside php-fpm
+# (cron.php), and both convert a table that is not DYNAMIC. php-fpm is healthy
+# before that run ends, so a COMPACT table set before its end is converted back.
+# The result line of the setup checks ends the run, so the case waits for it in
+# the log of the current start of the container.
+PHP_FPM_STARTED=$(docker inspect --format '{{.State.StartedAt}}' "$(docker compose ps -q nextcloud-php-fpm)")
+deadline=$(( $(date +%s) + 600 ))
+until (( $(docker compose logs --since "$PHP_FPM_STARTED" nextcloud-php-fpm | grep -cE "$SETUP_CHECK_LINE" || true) > 0 )); do
+  (( $(date +%s) > deadline )) && fail "the running start of php-fpm wrote no result of the setup checks within 600 s"
+  sleep 5
+done
 db "ALTER TABLE oc_appconfig ROW_FORMAT=COMPACT; DROP INDEX share_with_index ON oc_share"
 [[ "$(db "SELECT row_format FROM information_schema.tables WHERE table_schema='nextcloud' AND table_name='oc_appconfig'")" == "Compact" ]] \
   || fail "oc_appconfig could not be set to COMPACT for the test"
-SETUP_CHECK_LINE='nextcloud-setup-check: (no errors and no warnings|[0-9]+ errors and warnings remain)'
 SETUP_CHECKS_BEFORE=$(docker compose logs nextcloud-php-fpm | grep -cE "$SETUP_CHECK_LINE" || true)
 docker compose restart nextcloud-php-fpm >/dev/null
 deadline=$(( $(date +%s) + 600 ))

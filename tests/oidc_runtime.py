@@ -386,9 +386,10 @@ class OidcFixture:
             check(time.monotonic() < deadline, 'access-fix did not change the owner within 120s:\n' + logs[-3000:])
             time.sleep(2)
 
-    def logs(self, service, lines):
+    def logs(self, service, lines, since=None):
         result = subprocess.run(['docker', 'compose', '--project-directory', str(ROOT), '--project-name', self.project,
-                                 '-f', str(self.compose_file), 'logs', '--no-color', '--tail', str(lines), service],
+                                 '-f', str(self.compose_file), 'logs', '--no-color', '--tail', str(lines),
+                                 *(['--since', since] if since else []), service],
                                 cwd=ROOT, capture_output=True, text=True, timeout=60)
         text = result.stdout + result.stderr
         for value in self.secret_values():
@@ -515,6 +516,22 @@ class OidcFixture:
                          if 'user_oidc' in line or 'allow_multiple_user_backends' in line or 'OpenID Connect' in line
                          or 'allow_insecure_http' in line or 'OIDC_ALLOW_INSECURE_HTTP' in line)
 
+    def start_log(self):
+        """Every line the current start of php-fpm wrote, the occ output of each step included. A restart keeps the
+        container and its log, so the lines of earlier starts are cut off at the start time of the container."""
+        _, state = self.container('nextcloud-php-fpm')
+        return '\n'.join(line for line in self.logs('nextcloud-php-fpm', 'all', since=state['StartedAt']).splitlines()
+                         if 'nextcloud-office-bootstrap:' in line)
+
+    def check_start(self, condition, message):
+        """An assertion about what the start did; its failure carries the lines of the start, so a CI log names the cause."""
+        if not condition:
+            try:
+                lines = self.start_log()
+            except AssertionError as error:
+                lines = 'unavailable: ' + str(error)
+            raise AssertionError(message + '\nThe start of php-fpm wrote:\n' + lines)
+
     def cleanup(self):
         self.lifecycle_owner()
         if self.compose_file.is_file():
@@ -567,12 +584,13 @@ class Journeys:
         fixture = self.fixture
         fixture.fresh()
         apps = json.loads(fixture.occ('app:list', '--output=json'))
-        check('user_oidc' not in apps.get('enabled', {}) and 'user_oidc' not in apps.get('disabled', {}),
-              'the app user_oidc is installed although no OIDC variable is set')
-        check(not fixture.provider_log(), 'the start logged OpenID Connect steps without any OIDC variable:\n' + fixture.provider_log())
+        fixture.check_start('user_oidc' not in apps.get('enabled', {}) and 'user_oidc' not in apps.get('disabled', {}),
+                            'the app user_oidc is installed although no OIDC variable is set')
+        fixture.check_start(not fixture.provider_log(),
+                            'the start logged OpenID Connect steps without any OIDC variable:\n' + fixture.provider_log())
         page = fixture.journey('login-page')
-        check(page == {'oidc_link': False, 'local_form': True},
-              'the login page without OIDC variables differs from the plain login form: ' + json.dumps(page))
+        fixture.check_start(page == {'oidc_link': False, 'local_form': True},
+                            'the login page without OIDC variables differs from the plain login form: ' + json.dumps(page))
         return 3, []
 
     def provider_registered(self):
@@ -584,19 +602,19 @@ class Journeys:
                   'the stack does not run the README example variable ' + name + ': ' + value)
         fixture.apply(BASE)
         apps = json.loads(fixture.occ('app:list', '--output=json'))
-        check('user_oidc' in apps.get('enabled', {}), 'the start did not install and enable user_oidc')
+        fixture.check_start('user_oidc' in apps.get('enabled', {}), 'the start did not install and enable user_oidc')
         log = fixture.provider_log()
-        check(re.search(r'user_oidc:provider ' + PROVIDER + r' returned 0', log), 'the start logged no registered provider:\n' + log)
+        fixture.check_start(re.search(r'user_oidc:provider ' + PROVIDER + r' returned 0', log), 'the start logged no registered provider:\n' + log)
         providers = json.loads(fixture.occ('user_oidc:provider', '--output=json'))
-        check([row['discoveryEndpoint'] for row in providers if row['identifier'] == PROVIDER] == [DISCOVERY],
-              'the provider is not registered: ' + json.dumps(providers))
+        fixture.check_start([row['discoveryEndpoint'] for row in providers if row['identifier'] == PROVIDER] == [DISCOVERY],
+                            'the provider is not registered: ' + json.dumps(providers))
         fixture.apply(BASE, restart=True)
         again = json.loads(fixture.occ('user_oidc:provider', '--output=json'))
-        check(len(again) == 1 and again[0]['clientId'] == 'nextcloud',
-              'a restart registered the provider twice or changed it: ' + json.dumps(again))
+        fixture.check_start(len(again) == 1 and again[0]['clientId'] == 'nextcloud',
+                            'a restart registered the provider twice or changed it: ' + json.dumps(again))
         page = fixture.journey('login-page')
-        check(page == {'oidc_link': True, 'local_form': True},
-              'the login page offers no provider beside the login form: ' + json.dumps(page))
+        fixture.check_start(page == {'oidc_link': True, 'local_form': True},
+                            'the login page offers no provider beside the login form: ' + json.dumps(page))
         return 5, []
 
     def login_creates_user(self):
@@ -638,8 +656,8 @@ class Journeys:
     def only_login_with_direct(self):
         fixture = self.fixture
         fixture.apply({**BASE, 'env': {**BASE['env'], 'OIDC_ONLY': '1'}})
-        check(fixture.occ('config:app:get', 'user_oidc', 'allow_multiple_user_backends') == '0',
-              'allow_multiple_user_backends is not 0')
+        fixture.check_start(fixture.occ('config:app:get', 'user_oidc', 'allow_multiple_user_backends') == '0',
+                            'allow_multiple_user_backends is not 0')
         result = fixture.journey('only-login')
         check(result['session']['uid'] == 'admin', 'unexpected result ' + json.dumps(result))
         return 3, []
@@ -655,18 +673,18 @@ class Journeys:
         refused = {**BASE, 'env': {**BASE['env'], 'PROTOCOL': 'http', 'OIDC_ALLOW_INSECURE_HTTP': '0'}}
         fixture.apply(refused)
         off = details()
-        check(off.get('type') == 'boolean' and off.get('lazy') is True and str(off.get('value')).lower() in ('0', 'false', ''),
-              'OIDC_ALLOW_INSECURE_HTTP=0 did not store allow_insecure_http as a lazy boolean that is off: ' + json.dumps(off))
+        fixture.check_start(off.get('type') == 'boolean' and off.get('lazy') is True and str(off.get('value')).lower() in ('0', 'false', ''),
+                            'OIDC_ALLOW_INSECURE_HTTP=0 did not store allow_insecure_http as a lazy boolean that is off: ' + json.dumps(off))
         result = fixture.journey('insecure-refused', nextcloud=plain)
         check('You must access Nextcloud with HTTPS to use OpenID Connect' in result['text'],
               'the login over plain http without the setting names no cause: ' + result['text'])
         fixture.apply({**refused, 'env': {**refused['env'], 'OIDC_ALLOW_INSECURE_HTTP': '1'}})
         on = details()
-        check(on.get('type') == 'boolean' and on.get('lazy') is True and str(on.get('value')).lower() in ('1', 'true'),
-              'OIDC_ALLOW_INSECURE_HTTP=1 did not store allow_insecure_http as a lazy boolean that is on: ' + json.dumps(on))
+        fixture.check_start(on.get('type') == 'boolean' and on.get('lazy') is True and str(on.get('value')).lower() in ('1', 'true'),
+                            'OIDC_ALLOW_INSECURE_HTTP=1 did not store allow_insecure_http as a lazy boolean that is on: ' + json.dumps(on))
         log = fixture.provider_log()
-        check('allow_insecure_http 1 set returned 0' in log and 'warning: OIDC_ALLOW_INSECURE_HTTP is on' in log,
-              'the start logged no setting or no warning for OIDC_ALLOW_INSECURE_HTTP=1:\n' + log)
+        fixture.check_start('allow_insecure_http 1 set returned 0' in log and 'warning: OIDC_ALLOW_INSECURE_HTTP is on' in log,
+                            'the start logged no setting or no warning for OIDC_ALLOW_INSECURE_HTTP=1:\n' + log)
         session = fixture.journey('oidc-login', nextcloud=plain)
         check(session['uid'] and session['displayname'] == 'OIDC Test User',
               'the login over plain http did not reach the files of the user of the identity provider: ' + json.dumps(session))
@@ -689,15 +707,17 @@ class Journeys:
         def settings():
             return json.loads(fixture.occ('user_oidc:provider', PROVIDER, '--output=json'))['settings']
         fixture.apply({**BASE, 'env': {**BASE['env'], 'OIDC_UNIQUE_UID': '1'}}, restart=True)
-        check(settings()['uniqueUid'] is True, 'OIDC_UNIQUE_UID=1 did not switch the unique user ID on: ' + json.dumps(settings()))
+        unique = settings()
+        fixture.check_start(unique['uniqueUid'] is True, 'OIDC_UNIQUE_UID=1 did not switch the unique user ID on: ' + json.dumps(unique))
         fixture.apply({**BASE, 'env': {**BASE['env'], 'OIDC_UNIQUE_UID': '0'}})
-        check(settings()['uniqueUid'] is False, 'the restart with OIDC_UNIQUE_UID=0 did not switch it off: ' + json.dumps(settings()))
+        unique = settings()
+        fixture.check_start(unique['uniqueUid'] is False, 'the restart with OIDC_UNIQUE_UID=0 did not switch it off: ' + json.dumps(unique))
         fixture.occ('user_oidc:provider', PROVIDER, '--mapping-display-name=given_name')
         fixture.apply(BASE, restart=True)
         after = settings()
-        check(after['mappingDisplayName'] == 'given_name' and after['uniqueUid'] is False,
-              'a restart changed a setting that no variable names: ' + json.dumps(after))
-        check(after['groupProvisioning'] is True, 'OIDC_GROUPS=1 did not switch group provisioning on: ' + json.dumps(after))
+        fixture.check_start(after['mappingDisplayName'] == 'given_name' and after['uniqueUid'] is False,
+                            'a restart changed a setting that no variable names: ' + json.dumps(after))
+        fixture.check_start(after['groupProvisioning'] is True, 'OIDC_GROUPS=1 did not switch group provisioning on: ' + json.dumps(after))
         return 5, []
 
 

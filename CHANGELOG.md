@@ -1,5 +1,8 @@
 # Changelog
 
+- 2026-12-17 **1.1.64**
+    - The images work as in 1.1.63; the examples name the images of 1.1.64.
+
 - 2026-12-17 **1.1.63**
     - Nextcloud no longer switches on maintenance mode while php-fpm serves. On a fresh installation of Nextcloud 34 and 35 the setup check «Mimetype migrations available» warns, and the setup checks that run beside php-fpm after every start ran `occ maintenance:repair --include-expensive` for it. That repair switches on maintenance mode until it ends, so some tens of seconds after the container was healthy `occ` answered «Nextcloud is in maintenance mode» and the login showed the maintenance page. The start now runs this check before php-fpm answers and, while it warns, the repair there; the setup checks beside php-fpm no longer run it.
 
