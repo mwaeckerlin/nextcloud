@@ -9,7 +9,7 @@ services:
       - appapi
 
   appapi-harp:
-    image: mwaeckerlin/nextcloud:appapi-harp-v1.1.64
+    image: mwaeckerlin/nextcloud:appapi-harp-nc35-v1.1.64
     profiles:
       - appapi
     user: "65532:65532"
